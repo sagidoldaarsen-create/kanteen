@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} · KANTEEN{% endblock %}
+{% block content %}
+<section class="page-wrap narrow">
+<p class="eyebrow muted">KANTEEN</p>
+<h1>{{ code }}<span class="orange-dot">.</span> {{ title }}</h1>
+<p>{{ message }}</p>
+<a class="button primary" href="{{ url_for('index') }}">Back to menu →</a>
+</section>
+{% endblock %}
