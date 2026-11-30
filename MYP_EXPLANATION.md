@@ -26,7 +26,7 @@ def my_orders():
 ```
 
 - `GET` requests **show** a page. `POST` requests **change** something (add to cart, place an order).
-- `render_template` takes an HTML file from `templates/` and fills in the `{{ ... }}` parts. This is
+- `render_template` takes an HTML file from `templates/` and fills in the <code>&#123;&#123; ... &#125;&#125;</code> parts. This is
   **Jinja**, a template language.
 - `session` is a small, signed cookie in the browser. KANTEEN keeps the **cart** and your random
   **student ID** there.
@@ -68,7 +68,7 @@ Loops repeat code for each item in a list. Examples in `app.py`:
 - **Checking an order:** `place_order()` loops through the cart and stops if anything is sold out or there
   isn't enough of it.
 - **Counting statuses:** the staff dashboard loops through orders to count how many are "Preparing" and so on.
-- Templates loop too: `{% for product in products %}` draws one card per product.
+- Templates loop too: <code>&#123;% for product in products %&#125;</code> draws one card per product.
 - `app.js` loops through the food cards to hide the ones that don't match the search.
 
 ## The cart
