@@ -16,3 +16,8 @@
 .inventory-row.inactive{opacity:.55;background:#faf8f5}
 @media(max-width:800px){.staff-filters{flex-wrap:wrap}.staff-search{width:100%;margin:8px 0 0}.status-summary{margin-top:-20px}}
 @media(max-width:560px){.product-image{width:105px;height:95px}.staff-filters{width:100%}.staff-filters .text-input{width:100%}.staff-search{width:100%}}
+
+.language-switch{display:flex;align-items:center;gap:3px;padding:3px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.language-switch button{border:0;background:transparent;color:var(--muted);font-size:10px;font-weight:800;padding:6px 7px;border-radius:5px;cursor:pointer}
+.language-switch button.active{background:#f8ede4;color:var(--orange-dark)}
+@media(max-width:560px){.language-switch{gap:1px}.language-switch button{font-size:9px;padding:5px}}
