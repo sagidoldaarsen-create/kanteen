@@ -17,7 +17,6 @@ This is a school demo project, built with Python, Flask and SQLite.
 - Category filters (All / Meals / Snacks / Drinks) and a search box. They work instantly with JavaScript and
   also without it, because the server filters too.
 - Sold-out items are greyed out with a disabled button. The server also refuses them.
-  *Pancakes start with stock 0 so you can see this. Staff can restock them.*
 - Cart: add items, change quantities (− / + buttons or by typing), remove items, see subtotals and the total
 - Checkout: optional first name or nickname, plus a pickup break for **today or tomorrow**
   - Breaks that have already started or are full are disabled
