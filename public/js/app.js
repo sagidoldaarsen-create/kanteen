@@ -73,7 +73,7 @@ document.addEventListener('DOMContentLoaded', () => {
       "Price ₸":"Цена ₸","Short description":"Краткое описание","Add item +":"Добавить товар +",
       "Order placed":"Заказ оформлен","Preparing":"Готовится","Ready for pickup":"Готов к выдаче","Picked up":"Выдан","Cancelled":"Отменён",
       "Morning break":"Утренняя перемена","Short break":"Короткая перемена","Lunch":"Обед",
-      "Dismiss message":"Закрыть сообщение","Search menu":"Поиск по меню","Add":"Добавить"
+      "Dismiss message":"Закрыть сообщение","Search menu":"Поиск по меню","Add":"Добавить","Toasted bread with a delicious filling.":"Поджаренный хлеб с вкусной начинкой.","A warm, cheesy slice of pizza.":"Горячий кусочек пиццы с сыром.","A refreshing cold drink.":"Освежающий холодный напиток.","A sweet, cool treat.":"Сладкое холодное лакомство.","Today,":"Сегодня,","Tomorrow,":"Завтра,","item":"товар","items":"товаров"
     },
     kk: {
       "Menu":"Мәзір","My orders":"Менің тапсырыстарым","Cart":"Себет","Staff dashboard":"Қызметкер панелі","Staff":"Қызметкерлер",
@@ -112,7 +112,7 @@ document.addEventListener('DOMContentLoaded', () => {
       "Price ₸":"Бағасы ₸","Short description":"Қысқаша сипаттама","Add item +":"Тауар қосу +",
       "Order placed":"Тапсырыс қабылданды","Preparing":"Дайындалып жатыр","Ready for pickup":"Алуға дайын","Picked up":"Берілді","Cancelled":"Бас тартылды",
       "Morning break":"Таңғы үзіліс","Short break":"Қысқа үзіліс","Lunch":"Түскі ас",
-      "Dismiss message":"Хабарламаны жабу","Search menu":"Мәзірден іздеу","Add":"Қосу"
+      "Dismiss message":"Хабарламаны жабу","Search menu":"Мәзірден іздеу","Add":"Қосу","Toasted bread with a delicious filling.":"Дәмді салмасы бар қуырылған нан.","A warm, cheesy slice of pizza.":"Ірімшігі бар ыстық пицца тілімі.","A refreshing cold drink.":"Сергітетін салқын сусын.","A sweet, cool treat.":"Тәтті балмұздақ.","Today,":"Бүгін,","Tomorrow,":"Ертең,","item":"тауар","items":"тауар"
     }
   };
   const phraseKeys = Object.keys(translations.ru).sort((a,b)=>b.length-a.length);
