@@ -93,25 +93,16 @@ FINAL_STATUSES = ["Picked up", "Cancelled"]  # these cannot be changed again
 MAX_QUANTITY_PER_ITEM = 10  # nobody needs 50 pancakes in one break
 MAX_NAME_LENGTH = 30
 
-# Sample menu. Prices are whole tenge (₸).
-# Pancakes start with stock 0 so you can see what a sold-out item looks like.
+# Customer menu agreed for the feedback update. Prices are temporary.
 SAMPLE_PRODUCTS = [
-    {"name": "Toast", "description": "Crispy toast with butter and melted cheese.",
-     "price": 350, "category": "Snacks", "stock": 25, "image": "toast.svg"},
-    {"name": "Chicken rice", "description": "Tender chicken with steamed rice and vegetables.",
-     "price": 1400, "category": "Meals", "stock": 20, "image": "chicken-rice.svg"},
-    {"name": "Pasta", "description": "Pasta with tomato sauce and a little cheese.",
-     "price": 1200, "category": "Meals", "stock": 18, "image": "pasta.svg"},
-    {"name": "Sandwich", "description": "Fresh bread with turkey, cheese and lettuce.",
-     "price": 700, "category": "Snacks", "stock": 20, "image": "sandwich.svg"},
-    {"name": "Salad", "description": "Cucumber, tomato and greens with a light dressing.",
-     "price": 800, "category": "Meals", "stock": 12, "image": "salad.svg"},
-    {"name": "Pancakes", "description": "Three soft pancakes with honey.",
-     "price": 600, "category": "Snacks", "stock": 0, "image": "pancakes.svg"},
-    {"name": "Soup", "description": "Warm chicken noodle soup with bread.",
-     "price": 900, "category": "Meals", "stock": 15, "image": "soup.svg"},
-    {"name": "Apple juice", "description": "A cold bottle of 100% apple juice.",
-     "price": 300, "category": "Drinks", "stock": 30, "image": "juice.svg"},
+    {"name": "Toast Plus", "description": "Toasted bread with a delicious filling.",
+     "price": 700, "category": "Snacks", "stock": 25, "image": "toast-plus.svg"},
+    {"name": "Pizza", "description": "A warm, cheesy slice of pizza.",
+     "price": 1000, "category": "Meals", "stock": 20, "image": "pizza.svg"},
+    {"name": "Drink", "description": "A refreshing cold drink.",
+     "price": 300, "category": "Drinks", "stock": 30, "image": "drink.svg"},
+    {"name": "Ice Cream", "description": "A sweet, cool treat.",
+     "price": 500, "category": "Snacks", "stock": 20, "image": "ice-cream.svg"},
 ]
 
 # The ONLY pickup windows: school breaks (start, end, label, capacity).
@@ -216,6 +207,8 @@ def init_db(conn):
                  item["category"], item["stock"], item["image"]),
             )
 
+    sync_feedback_menu(conn)
+
     if conn.execute("SELECT COUNT(*) FROM pickup_slots").fetchone()[0] == 0:
         for start, end, label, capacity in PICKUP_SLOTS:
             conn.execute(
@@ -233,6 +226,42 @@ def init_db(conn):
         ).fetchone()
         if existing is None:
             create_staff_user(conn, username, password)
+
+
+def sync_feedback_menu(conn):
+    """Apply the agreed four-item menu safely, preserving historical order rows.
+
+    Existing products outside the current menu are hidden rather than deleted,
+    because past order_items may still reference them.
+    """
+    names = {item["name"] for item in SAMPLE_PRODUCTS}
+    for item in SAMPLE_PRODUCTS:
+        existing = conn.execute(
+            "SELECT id FROM products WHERE name = ? ORDER BY id LIMIT 1",
+            (item["name"],),
+        ).fetchone()
+        if existing:
+            conn.execute(
+                "UPDATE products SET description = ?, price = ?, category = ?, "
+                "stock = CASE WHEN stock = 0 THEN ? ELSE stock END, "
+                "is_available = 1, image = ? WHERE id = ?",
+                (item["description"], item["price"], item["category"],
+                 item["stock"], item["image"], existing["id"]),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO products (name, description, price, category, stock, image) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (item["name"], item["description"], item["price"],
+                 item["category"], item["stock"], item["image"]),
+            )
+
+    # Keep old rows for order history, but hide them from customers.
+    placeholders = ",".join("?" for _ in names)
+    conn.execute(
+        f"UPDATE products SET is_available = 0 WHERE name NOT IN ({placeholders})",
+        tuple(names),
+    )
 
 
 def create_staff_user(conn, username, password):
@@ -565,7 +594,9 @@ def index():
     if category not in CATEGORIES:
         category = "All"
 
-    all_products = db.execute("SELECT * FROM products ORDER BY category, name").fetchall()
+    all_products = db.execute(
+        "SELECT * FROM products WHERE is_available = 1 ORDER BY category, name"
+    ).fetchall()
 
     # Filter with a loop: keep a product only if it matches the category and search.
     products = []
@@ -818,11 +849,19 @@ def staff_dashboard():
     for order in orders:
         counts[order["status"]] += 1
 
-    products = db.execute("SELECT * FROM products ORDER BY category, name").fetchall()
+    products = db.execute("SELECT * FROM products ORDER BY is_available DESC, category, name").fetchall()
+    active_orders = [order for order in orders if order["status"] != "Cancelled"]
+    daily_revenue = sum(order["total"] for order in active_orders)
+    daily_stats = {
+        "orders": len(orders),
+        "revenue": daily_revenue,
+        "picked_up": sum(1 for order in orders if order["status"] == "Picked up"),
+    }
     return render_template(
         "admin.html", tab=tab, day=day, status_filter=status_filter,
         orders=shown, items=load_order_items(db, shown), counts=counts,
         products=products, is_sold_out=is_sold_out, days=pickup_days(),
+        daily_stats=daily_stats,
     )
 
 
