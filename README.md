@@ -12,18 +12,16 @@ This is a school demo project, built with Python, Flask and SQLite.
 ## Features
 
 **Students**
-- Menu with 8 sample items (Toast, Chicken rice, Pasta, Sandwich, Salad, Pancakes, Soup, Apple juice) with
-  prices in tenge (₸), descriptions, stock and an **Add** button
+- Customer menu with exactly four items: Toast Plus (700 ₸), Pizza (1,000 ₸), Drink (300 ₸) and Ice Cream (500 ₸). These prices are temporary and are managed by staff.
+- Each menu item has its own illustration, description, stock and an **Add** button.
 - Category filters (All / Meals / Snacks / Drinks) and a search box. They work instantly with JavaScript and
   also without it, because the server filters too.
 - Sold-out items are greyed out with a disabled button. The server also refuses them.
-  *Pancakes start with stock 0 so you can see this. Staff can restock them.*
 - Cart: add items, change quantities (− / + buttons or by typing), remove items, see subtotals and the total
 - Checkout: optional first name or nickname, plus a pickup break for **today or tomorrow**
   - Breaks that have already started or are full are disabled
 - Confirmation page with a 4-character pickup code, the pickup time, the status and the total
-- **My Orders** page that shows only the orders made in this browser. A student can cancel an order while
-  its status is still "Order placed".
+- **My Orders** page currently shows orders made in this browser session. This is not yet a cross-device customer account.
 - Clear note that **online payment is not connected**. Students pay at the counter. No card details are
   ever asked for.
 
@@ -31,7 +29,9 @@ This is a school demo project, built with Python, Flask and SQLite.
 - Orders for today or tomorrow (or any date), filtered by status, with the items, pickup code, pickup time and name
 - Change status: Order placed → Preparing → Ready for pickup → Picked up
 - Cancel an order. Its items go back into stock. "Picked up" and "Cancelled" orders cannot be changed again.
-- Products: change price and stock, mark an item available or sold out, and add new products
+- Products: change price and stock, mark an item available or sold out, and add new products. Older menu products are hidden rather than deleted so historical order records remain intact.
+- Daily dashboard summary: orders placed, revenue from orders marked Picked up, and orders handed over.
+- Search visible orders by pickup code, customer name or product name.
 
 **Reliability and security**
 - Prices, stock and totals are always rechecked on the server. Totals sent by the browser are ignored.
@@ -118,8 +118,7 @@ Optional settings: `DATABASE_PATH` (where to store the database), `SCHOOL_UTC_OF
 python -m pytest
 ```
 
-There are 27 tests in `tests/test_app.py`. Each test uses its own temporary database, so your real data is
-never touched. See `TEST_REPORT.md` for the results.
+The repository currently does not include the test suite described in the earlier project report. Run a local smoke test before deployment and add/restore automated tests before using this for real orders.
 
 ---
 
@@ -147,15 +146,13 @@ KANTEEN_Project/
   requirements.txt     packages needed to run (Flask)
   requirements-dev.txt packages needed for testing (adds pytest)
   pytest.ini           pytest settings
-  .env.example         example environment variables (no real secrets)
   README.md, DEVELOPMENT_LOG.md, MYP_EXPLANATION.md, TEST_REPORT.md
   templates/           HTML pages (Jinja): base, index, cart, checkout,
                        confirmation, orders, login, admin, error
   public/
     css/style.css      all styles (mobile-first)
-    js/app.js          instant filters and cart +/- buttons
-    images/            logo and food illustrations (local SVG files)
-  tests/test_app.py    automated tests
+    js/app.js          instant filters and staff order search
+    images/            local SVG food illustrations
 ```
 
 Flask is set up with `template_folder="templates"`, `static_folder="public"` and `static_url_path=""`, so
@@ -209,7 +206,7 @@ disk (for example a school server or PythonAnywhere), where SQLite keeps working
 - **Payment:** online payment is **not connected**. Students pay at the counter. Real online payment would
   need a school-approved payment provider (for example a Kaspi or bank integration), with its own contract
   and security review.
-- **Student login:** students are identified only by a browser cookie (see above). They don't have real accounts.
+- **Customer accounts:** individual registration/login and cross-device order history are not implemented yet. They must be built on a persistent shared database; adding account tables to the current Vercel `/tmp` SQLite database would make accounts disappear and would not meet the requirement. Set up a school-approved PostgreSQL database first, then migrate the app and implement customer authentication.
 - **Storage on Vercel:** temporary only (see above).
 - **School days:** the app lets students order for today or tomorrow. It does not know about weekends or
   holidays.

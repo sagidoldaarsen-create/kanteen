@@ -37,3 +37,12 @@ A TEST_REPORT.md in the repository claims that 27 automated tests passed, but th
 ## Compare with my original C.i plan / B.iv design
 
 The teacher's final requirements PDF is available, but my completed personal C.i plan and B.iv design were not in the project files I could check. I should compare this final app with my own plan and add the real difference and reason here: [complete this from your own plan; do not guess].
+
+ 
+## December 2026 feedback update
+
+- Replaced the customer-facing sample menu with Toast Plus, Pizza, Drink and Ice Cream. Temporary prices are 700 KZT, 1,000 KZT, 300 KZT and 500 KZT respectively.
+- Added a separate local SVG illustration for each of the four menu items.
+- Existing products outside the new menu are marked unavailable rather than deleted, preserving references from historical orders.
+- Added staff daily totals for order count, completed-pickup revenue and handed-over orders, plus live search across visible orders by pickup code, customer name and item.
+- Customer registration and cross-device account history remain a production blocker until a persistent shared database replaces Vercel's temporary SQLite storage. Online payment remains unconnected.
