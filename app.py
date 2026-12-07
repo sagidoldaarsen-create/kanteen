@@ -849,7 +849,6 @@ def staff_dashboard():
         counts[order["status"]] += 1
 
     products = db.execute("SELECT * FROM products ORDER BY is_available DESC, category, name").fetchall()
-    active_orders = [order for order in orders if order["status"] != "Cancelled"]
     daily_revenue = sum(order["total"] for order in orders if order["status"] == "Picked up")
     daily_stats = {
         "orders": len(orders),
