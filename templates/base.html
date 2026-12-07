@@ -15,6 +15,7 @@
 <header class="topbar">
   <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark">K</span>KANTEEN</a>
   <nav class="nav"><a href="{{ url_for('index') }}">Menu</a><a href="{{ url_for('my_orders') }}">My orders</a><a class="cart-link" href="{{ url_for('cart_page') }}">Cart <span class="count">{{ cart_count }}</span></a></nav>
+  <div class="language-switch" role="group" aria-label="Choose language"><button type="button" data-lang="ru" aria-label="Русский">RU</button><button type="button" data-lang="kk" aria-label="Қазақша">KZ</button></div>
   <a class="staff-link" href="{{ url_for('staff_dashboard') if is_staff else url_for('staff_login') }}">{{ 'Staff dashboard' if is_staff else 'Staff' }}</a>
 </header>
 <main>
