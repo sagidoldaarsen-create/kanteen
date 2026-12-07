@@ -243,10 +243,9 @@ def sync_feedback_menu(conn):
         if existing:
             conn.execute(
                 "UPDATE products SET description = ?, price = ?, category = ?, "
-                "stock = CASE WHEN stock = 0 THEN ? ELSE stock END, "
                 "is_available = 1, image = ? WHERE id = ?",
                 (item["description"], item["price"], item["category"],
-                 item["stock"], item["image"], existing["id"]),
+                 item["image"], existing["id"]),
             )
         else:
             conn.execute(
