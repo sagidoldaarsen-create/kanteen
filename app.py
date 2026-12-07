@@ -179,6 +179,11 @@ CREATE TABLE IF NOT EXISTS staff_users (
     password_hash TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 _initialized_databases = set()  # remembers which database files are ready
@@ -229,11 +234,13 @@ def init_db(conn):
 
 
 def sync_feedback_menu(conn):
-    """Apply the agreed four-item menu safely, preserving historical order rows.
+    """Apply the agreed four-item menu once, preserving order history and later staff edits."""
+    applied = conn.execute(
+        "SELECT value FROM app_settings WHERE key = 'feedback_menu_v1'"
+    ).fetchone()
+    if applied:
+        return
 
-    Existing products outside the current menu are hidden rather than deleted,
-    because past order_items may still reference them.
-    """
     names = {item["name"] for item in SAMPLE_PRODUCTS}
     for item in SAMPLE_PRODUCTS:
         existing = conn.execute(
@@ -260,6 +267,9 @@ def sync_feedback_menu(conn):
     conn.execute(
         f"UPDATE products SET is_available = 0 WHERE name NOT IN ({placeholders})",
         tuple(names),
+    )
+    conn.execute(
+        "INSERT INTO app_settings (key, value) VALUES ('feedback_menu_v1', '1')"
     )
 
 
