@@ -116,44 +116,94 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
   const phraseKeys = Object.keys(translations.ru).sort((a,b)=>b.length-a.length);
+  const originalText = new WeakMap();
+  const renderedText = new WeakMap();
+  const originalAttributes = new WeakMap();
+  let currentLanguage = "ru";
+
   function translateText(value, dictionary) {
-    let result=value;
-    phraseKeys.forEach(key=>{
-      if(dictionary[key]) result=result.split(key).join(dictionary[key]);
+    let result = value;
+    phraseKeys.forEach(key => {
+      if (dictionary[key]) result = result.split(key).join(dictionary[key]);
     });
     return result;
   }
-  function applyLanguage(lang) {
-    const dictionary=translations[lang] || {};
-    document.documentElement.lang=lang==="kk"?"kk":"ru";
-    document.querySelectorAll(".language-switch button").forEach(button=>{
-      button.classList.toggle("active",button.dataset.lang===lang);
-      button.setAttribute("aria-pressed",button.dataset.lang===lang?"true":"false");
-    });
-    const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
-    let node;
-    while((node=walker.nextNode())){
-      if(!node.parentElement?.closest("script,style,.language-switch")) {
-        if(!node.dataset.originalText) node.dataset.originalText=node.nodeValue;
-        node.nodeValue=lang==="en"?node.dataset.originalText:translateText(node.dataset.originalText,dictionary);
-      }
+
+  function translateNode(node, dictionary) {
+    if (!originalText.has(node)) originalText.set(node, node.nodeValue);
+    const original = originalText.get(node);
+    const translated = translateText(original, dictionary);
+    if (node.nodeValue !== translated) node.nodeValue = translated;
+    renderedText.set(node, translated);
+  }
+
+  function translateTree(root, dictionary) {
+    if (root.nodeType === Node.TEXT_NODE) {
+      if (!root.parentElement?.closest("script,style,.language-switch")) translateNode(root, dictionary);
+      return;
     }
-    document.querySelectorAll("input[placeholder],input[aria-label],button[aria-label],img[alt]").forEach(el=>{
-      ["placeholder","aria-label","alt"].forEach(attr=>{
-        if(el.hasAttribute(attr)){
-          const key="original"+attr.replace(/-([a-z])/g,(_,c)=>c.toUpperCase());
-          if(!el.dataset[key]) el.dataset[key]=el.getAttribute(attr);
-          el.setAttribute(attr,lang==="en"?el.dataset[key]:translateText(el.dataset[key],dictionary));
+    if (root.nodeType !== Node.ELEMENT_NODE && root !== document) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (!node.parentElement?.closest("script,style,.language-switch")) translateNode(node, dictionary);
+    }
+  }
+
+  function translateAttributes(dictionary) {
+    const selector = "input[placeholder],input[aria-label],button[aria-label],img[alt]";
+    document.querySelectorAll(selector).forEach(element => {
+      ["placeholder", "aria-label", "alt"].forEach(attribute => {
+        if (!element.hasAttribute(attribute)) return;
+        let saved = originalAttributes.get(element);
+        if (!saved) {
+          saved = {};
+          originalAttributes.set(element, saved);
         }
+        if (!(attribute in saved)) saved[attribute] = element.getAttribute(attribute);
+        element.setAttribute(attribute, translateText(saved[attribute], dictionary));
       });
     });
-    document.title=lang==="ru"?"KANTEEN · Заказ еды в школе":lang==="kk"?"KANTEEN · Мектеп асханасына тапсырыс":"KANTEEN";
   }
-  document.querySelectorAll(".language-switch button").forEach(button=>{
-    button.addEventListener("click",()=>{
-      localStorage.setItem("kanteen-language",button.dataset.lang);
+
+  function applyLanguage(language) {
+    currentLanguage = translations[language] ? language : "ru";
+    const dictionary = translations[currentLanguage];
+    document.documentElement.lang = currentLanguage === "kk" ? "kk" : "ru";
+    document.querySelectorAll(".language-switch button").forEach(button => {
+      const selected = button.dataset.lang === currentLanguage;
+      button.classList.toggle("active", selected);
+      button.setAttribute("aria-pressed", selected ? "true" : "false");
+    });
+    translateTree(document.body, dictionary);
+    translateAttributes(dictionary);
+    document.title = currentLanguage === "ru"
+      ? "KANTEEN · Заказ еды в школе"
+      : "KANTEEN · Мектеп асханасына тапсырыс";
+  }
+
+  document.querySelectorAll(".language-switch button").forEach(button => {
+    button.addEventListener("click", () => {
+      localStorage.setItem("kanteen-language", button.dataset.lang);
       applyLanguage(button.dataset.lang);
     });
   });
-  applyLanguage(localStorage.getItem("kanteen-language")||"ru");
+
+  // Translate content inserted after page load as well (flash messages,
+  // refreshed sections, and other server/client-rendered fragments).
+  const observer = new MutationObserver(records => {
+    const dictionary = translations[currentLanguage];
+    records.forEach(record => {
+      record.addedNodes.forEach(node => {
+        if (node.nodeType === Node.TEXT_NODE) {
+          translateNode(node, dictionary);
+        } else if (node.nodeType === Node.ELEMENT_NODE) {
+          translateTree(node, dictionary);
+        }
+      });
+    });
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+
+  applyLanguage(localStorage.getItem("kanteen-language") || "ru");
 })();
