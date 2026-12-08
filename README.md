@@ -216,3 +216,27 @@ disk (for example a school server or PythonAnywhere), where SQLite keeps working
   get a plain placeholder picture.
 - **Load:** SQLite and Flask's built-in server are fine for a demo. A whole school would need a proper
   hosting setup.
+
+
+## Student email accounts (new development branch)
+
+- Students can register with an email address and password.
+- Email ownership is verified with a one-time 6-digit code that expires after 10 minutes and is limited to five attempts.
+- Passwords and verification codes are stored as password hashes.
+- Student order history is associated with the verified account ID, not just a browser cookie.
+- SMTP must be configured by the school/project administrator using the environment variables below. Do not commit real credentials.
+
+Required email environment variables:
+- `SMTP_HOST`
+- `SMTP_PORT` (587 for STARTTLS or 465 for SSL)
+- `SMTP_USERNAME`
+- `SMTP_PASSWORD`
+- `SMTP_FROM`
+
+## Online payment status
+
+Online payment is deliberately disabled in this build. The payment-provider setting is intentionally blank until the school approves a merchant account and confirms the exact Kaspi/payment product and settlement process. KANTEEN must not create kitchen orders before a successful server-side payment confirmation. No card data is collected or stored by this app. Do not set a fake payment-success flag or accept screenshots as payment confirmation.
+
+## Important deployment blocker
+
+The current Vercel fallback database is `/tmp/kanteen.db`, which is temporary. Student accounts, verification requests, and orders are **not production-safe on Vercel until a persistent database is connected**. This branch is a development foundation and must not be merged for real school use until persistent storage, backup/restore, email delivery, and account access controls are tested. The existing app still uses SQLite; simply adding SMTP variables does not make the database persistent.
