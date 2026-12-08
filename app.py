@@ -837,20 +837,21 @@ def checkout():
                            max_name=MAX_NAME_LENGTH)
 
 
-def get_own_order(db, order_id):
+def get_own_order(db, order_id, for_update=False):
     """Load an order only if it belongs to the signed-in account or legacy browser token."""
+    lock_suffix = " FOR UPDATE" if for_update and isinstance(db, PostgresConnection) else ""
     if session.get("student_id"):
         order = db.execute(
             "SELECT orders.*, pickup_slots.start_time, pickup_slots.end_time, pickup_slots.label "
             "FROM orders JOIN pickup_slots ON pickup_slots.id = orders.pickup_slot_id "
-            "WHERE orders.id = ? AND orders.student_id = ?",
+            "WHERE orders.id = ? AND orders.student_id = ?" + lock_suffix,
             (order_id, session["student_id"]),
         ).fetchone()
     else:
         order = db.execute(
             "SELECT orders.*, pickup_slots.start_time, pickup_slots.end_time, pickup_slots.label "
             "FROM orders JOIN pickup_slots ON pickup_slots.id = orders.pickup_slot_id "
-            "WHERE orders.id = ? AND orders.student_token = ? AND orders.student_id IS NULL",
+            "WHERE orders.id = ? AND orders.student_token = ? AND orders.student_id IS NULL" + lock_suffix,
             (order_id, session.get("student_token", "")),
         ).fetchone()
     if order is None:
@@ -901,13 +902,22 @@ def my_orders():
 def student_cancel(order_id):
     """Students may cancel only while the kitchen has not started."""
     db = get_db()
-    order = get_own_order(db, order_id)
-    if order["status"] != "Order placed":
-        flash("This order can no longer be cancelled. Please talk to canteen staff.", "error")
-        return redirect(url_for("my_orders"))
     db.execute("BEGIN IMMEDIATE")
     try:
-        db.execute("UPDATE orders SET status = 'Cancelled' WHERE id = ?", (order_id,))
+        # Read and validate the order under the same lock as the status update.
+        order = get_own_order(db, order_id, for_update=True)
+        if order["status"] != "Order placed":
+            db.execute("ROLLBACK")
+            flash("This order can no longer be cancelled. Please talk to canteen staff.", "error")
+            return redirect(url_for("my_orders"))
+
+        result = db.execute(
+            "UPDATE orders SET status = 'Cancelled' WHERE id = ? AND status = 'Order placed'",
+            (order_id,),
+        )
+        if result.rowcount != 1:
+            raise OrderError("This order has already changed. Refresh your orders and try again.")
+
         restore_stock(db, order_id)
         if order["student_id"]:
             db.execute(
@@ -918,6 +928,10 @@ def student_cancel(order_id):
                  get_now().isoformat(timespec="seconds")),
             )
         db.execute("COMMIT")
+    except OrderError as error:
+        db.execute("ROLLBACK")
+        flash(str(error), "error")
+        return redirect(url_for("my_orders"))
     except DB_ERRORS:
         db.execute("ROLLBACK")
         flash("Could not cancel the order. Please try again.", "error")
