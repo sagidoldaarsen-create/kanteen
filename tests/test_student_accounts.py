@@ -131,3 +131,15 @@ def test_staff_status_change_creates_student_notification(tmp_path):
     assert len(notices) == 1
     assert "ABCD" in notices[0]["message"]
     assert "Preparing" in notices[0]["message"]
+
+def test_checkout_displays_signed_in_phone_number(tmp_path):
+    configure_test_app(tmp_path)
+    client = kanteen.app.test_client()
+    register_student(client, "+7 777 123 45 67")
+    with client.session_transaction() as session:
+        session["cart"] = {"1": 1}
+
+    response = client.get("/checkout")
+    assert response.status_code == 200
+    assert b"+77771234567" in response.data
+    assert b"payment provider" in response.data
