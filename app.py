@@ -755,7 +755,7 @@ def cart_remove():
     return redirect(url_for("cart_page"))
 
 
-@app.route("/checkout", methods=["GET", "POST"])
+@app.route("/checkout", methods=["GET"])
 def checkout():
     db = get_db()
     if not session.get("student_id"):
@@ -766,31 +766,8 @@ def checkout():
         flash("Your cart is empty. Add something from the menu first.", "error")
         return redirect(url_for("index"))
 
-    if request.method == "POST":
-        # Payment stays disabled until the school approves and configures Kaspi.
-        # Never create an unpaid order when the agreed flow requires prepayment.
-        flash("Online payment is not configured yet. Orders will open after the school approves the Kaspi setup.", "error")
-        return redirect(url_for("checkout"))
-
-        name = request.form.get("student_name", "").strip()[:MAX_NAME_LENGTH]
-        pickup = request.form.get("pickup", "")
-        pickup_date, _, slot_text = pickup.partition("|")
-        slot_id = parse_int(slot_text)
-
-        if slot_id is None:
-            flash("Please choose a pickup time.", "error")
-        else:
-            try:
-                order_id = place_order(db, get_student_token(), name, cart, pickup_date, slot_id,
-                                       student_id=session.get("student_id"))
-            except OrderError as error:
-                flash(str(error), "error")
-            except sqlite3.Error:
-                flash("Something went wrong saving your order. Please try again.", "error")
-            else:
-                save_cart({})  # empty the cart after a successful order
-                return redirect(url_for("confirmation", order_id=order_id))
-
+    # There is intentionally no POST order action until a real payment
+    # provider and its server-side payment confirmation have been integrated.
     lines, total, item_count = build_cart_lines(db, cart)
     has_problem = any(line["problem"] for line in lines)
     return render_template("checkout.html", lines=lines, total=total, item_count=item_count,
