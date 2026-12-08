@@ -359,7 +359,7 @@ def create_staff_user(conn, username, password):
 def get_db():
     """Return the database connection for the current request."""
     if "db" not in g:
-        path = app.config["DATABASE"]
+        path = app.config.get("DATABASE_URL") or app.config["DATABASE"]
         g.db = connect_db(path)
         if path not in _initialized_databases:
             init_db(g.db)
