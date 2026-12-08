@@ -90,7 +90,7 @@ def test_checkout_does_not_create_unpaid_order(monkeypatch, tmp_path):
         session["csrf_token"] = "test-csrf"
         session["cart"] = {"1": 1}
     response = client.post("/checkout", data={"csrf_token": "test-csrf"})
-    assert response.status_code == 302
+    assert response.status_code == 405  # checkout is read-only until payment confirmation exists
     with kanteen.app.app_context():
         conn = kanteen.connect_db(database)
         assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
