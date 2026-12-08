@@ -232,3 +232,47 @@ def test_postgres_initialization_releases_lock_after_error(monkeypatch):
 
     assert statements[-1] == ("SELECT pg_advisory_unlock(%s)", (724116203,))
     assert database not in kanteen._initialized_databases
+
+def test_repeated_student_cancellation_restores_stock_only_once(tmp_path):
+    database = configure_test_app(tmp_path)
+    client = kanteen.app.test_client()
+    register_student(client)
+    with client.session_transaction() as session:
+        student_id = session["student_id"]
+        csrf_token = session["csrf_token"]
+
+    with kanteen.app.app_context():
+        conn = kanteen.connect_db(database)
+        conn.execute("UPDATE products SET stock = stock - 2 WHERE id = 1")
+        conn.execute(
+            "INSERT INTO orders (student_token, student_id, student_name, pickup_slot_id, "
+            "pickup_date, pickup_code, status, total, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("student-session", student_id, "Student", 1, "2026-12-09", "CANCEL", 
+             "Order placed", 1400, datetime.now(timezone.utc).isoformat()),
+        )
+        order_id = conn.execute("SELECT id FROM orders WHERE pickup_code = ?", ("CANCEL",)).fetchone()["id"]
+        conn.execute(
+            "INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (order_id, 1, "Toast Plus", 700, 2),
+        )
+        conn.close()
+
+    first = client.post(f"/orders/{order_id}/cancel", data={"csrf_token": csrf_token})
+    second = client.post(f"/orders/{order_id}/cancel", data={"csrf_token": csrf_token})
+    assert first.status_code == 302
+    assert second.status_code == 302
+
+    with kanteen.app.app_context():
+        conn = kanteen.connect_db(database)
+        order = conn.execute("SELECT status FROM orders WHERE id = ?", (order_id,)).fetchone()
+        stock = conn.execute("SELECT stock FROM products WHERE id = 1").fetchone()["stock"]
+        notices = conn.execute(
+            "SELECT COUNT(*) FROM student_notifications WHERE order_id = ?", (order_id,)
+        ).fetchone()[0]
+        conn.close()
+
+    assert order["status"] == "Cancelled"
+    assert stock == 25
+    assert notices == 1
