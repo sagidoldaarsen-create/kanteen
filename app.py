@@ -514,7 +514,7 @@ def restore_stock(db, order_id):
         )
 
 
-def place_order(db, student_token, student_name, cart, pickup_date, slot_id):
+def place_order(db, student_token, student_name, cart, pickup_date, slot_id, student_id=None):
     """Save an order and reduce stock in ONE database transaction.
 
     Either everything is saved, or (if anything goes wrong) nothing is.
@@ -557,9 +557,9 @@ def place_order(db, student_token, student_name, cart, pickup_date, slot_id):
 
         code = make_pickup_code(db)
         cursor = db.execute(
-            "INSERT INTO orders (student_token, student_name, pickup_slot_id, pickup_date, "
-            "pickup_code, status, total, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (student_token, student_name, slot_id, pickup_date, code, "Order placed",
+            "INSERT INTO orders (student_token, student_id, student_name, pickup_slot_id, pickup_date, "
+            "pickup_code, status, total, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (student_token, student_id, student_name, slot_id, pickup_date, code, "Order placed",
              total, get_now().isoformat(timespec="seconds")),
         )
         order_id = cursor.lastrowid
@@ -781,7 +781,8 @@ def checkout():
             flash("Please choose a pickup time.", "error")
         else:
             try:
-                order_id = place_order(db, get_student_token(), name, cart, pickup_date, slot_id)
+                order_id = place_order(db, get_student_token(), name, cart, pickup_date, slot_id,
+                                       student_id=session.get("student_id"))
             except OrderError as error:
                 flash(str(error), "error")
             except sqlite3.Error:
@@ -1097,6 +1098,22 @@ def staff_update_status(order_id):
         db.execute("ROLLBACK")
         flash("Database error. Please try again.", "error")
         return redirect(back)
+
+    # Send a transactional email when staff updates an account-linked order.
+    if order["student_id"]:
+        student = db.execute(
+            "SELECT email FROM student_accounts WHERE id = ?", (order["student_id"],)
+        ).fetchone()
+        if student:
+            try:
+                send_email(
+                    student["email"],
+                    f"KANTEEN order {order['pickup_code']}: {new_status}",
+                    f"Your KANTEEN order {order['pickup_code']} is now: {new_status}. "
+                    "Sign in to KANTEEN and open My orders for details.",
+                )
+            except (OSError, RuntimeError, smtplib.SMTPException, ValueError):
+                app.logger.exception("Could not send order status email")
 
     flash(f"Order {order['pickup_code']} → {new_status}.", "success")
     return redirect(back)
