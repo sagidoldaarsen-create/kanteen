@@ -17,15 +17,21 @@ Run locally with:  python app.py   then open http://127.0.0.1:5000
 import os
 import re
 import secrets
-import smtplib
 import sqlite3
-from email.message import EmailMessage
+
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:
+    psycopg = None
+    dict_row = None
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
 from flask import (
     Flask,
     abort,
+    jsonify,
     flash,
     g,
     redirect,
@@ -55,12 +61,10 @@ app = Flask(
 
 
 def default_database_path():
-    """Choose where the SQLite file is stored."""
+    """Local SQLite fallback; production should configure DATABASE_URL."""
     if os.environ.get("DATABASE_PATH"):
         return os.environ["DATABASE_PATH"]
     if os.environ.get("VERCEL"):
-        # On Vercel only /tmp can be written. It is TEMPORARY storage:
-        # data can disappear when the server restarts (see README).
         return "/tmp/kanteen.db"
     return os.path.join(BASE_DIR, "kanteen.db")
 
@@ -75,6 +79,7 @@ if not secret_key:
 app.config.update(
     SECRET_KEY=secret_key,
     DATABASE=default_database_path(),
+    DATABASE_URL=os.environ.get("DATABASE_URL", "").strip(),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=bool(os.environ.get("VERCEL")),
@@ -190,43 +195,88 @@ CREATE TABLE IF NOT EXISTS app_settings (
 
 CREATE TABLE IF NOT EXISTS student_accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    phone TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    email_verified_at TEXT NOT NULL
+    phone_verified_at TEXT
 );
 
-CREATE TABLE IF NOT EXISTS email_verifications (
-    email TEXT PRIMARY KEY COLLATE NOCASE,
-    password_hash TEXT NOT NULL,
-    code_hash TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS student_notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL REFERENCES student_accounts(id),
+    order_id INTEGER REFERENCES orders(id),
+    message TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    read_at TEXT
 );
 """
 
-_initialized_databases = set()  # remembers which database files are ready
+class HybridRow(dict):
+    def __getitem__(self, key):
+        return list(self.values())[key] if isinstance(key, int) else super().__getitem__(key)
+
+
+class PostgresCursor:
+    def __init__(self, cursor):
+        self.cursor = cursor
+        self.rowcount = cursor.rowcount
+
+    def fetchone(self):
+        row = self.cursor.fetchone()
+        return HybridRow(row) if row is not None else None
+
+    def fetchall(self):
+        return [HybridRow(row) for row in self.cursor.fetchall()]
+
+
+class PostgresConnection:
+    """Compatibility layer for parameterized SQL shared with SQLite."""
+    def __init__(self, connection):
+        self.connection = connection
+
+    def execute(self, sql, params=()):
+        sql = sql.replace("BEGIN IMMEDIATE", "BEGIN").replace("?", "%s")
+        return PostgresCursor(self.connection.execute(sql, params))
+
+    def executescript(self, script):
+        for statement in script.split(";"):
+            if statement.strip():
+                self.execute(statement)
+
+    def close(self):
+        self.connection.close()
 
 
 def connect_db(path):
-    """Open a connection to the SQLite file."""
-    # isolation_level=None means "autocommit": every single statement is saved
-    # at once, and we start transactions ourselves with BEGIN when we need them.
+    if str(path).startswith(("postgres://", "postgresql://")):
+        if psycopg is None:
+            raise RuntimeError("Install psycopg to use DATABASE_URL.")
+        return PostgresConnection(psycopg.connect(path, autocommit=True, row_factory=dict_row))
     conn = sqlite3.connect(path, timeout=10, isolation_level=None)
-    conn.row_factory = sqlite3.Row  # lets us write row["name"] instead of row[1]
+    conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
+DB_ERRORS = (sqlite3.Error,) + ((psycopg.Error,) if psycopg else ())
+DB_INTEGRITY_ERRORS = (sqlite3.IntegrityError,) + ((psycopg.IntegrityError,) if psycopg else ())
+
+
 def init_db(conn):
     """Create the tables and add sample data when the database is empty."""
-    conn.executescript(SCHEMA)
-
-    # Additive migration for databases created by earlier KANTEEN versions.
-    order_columns = {row["name"] for row in conn.execute("PRAGMA table_info(orders)").fetchall()}
-    if "student_id" not in order_columns:
-        conn.execute("ALTER TABLE orders ADD COLUMN student_id INTEGER REFERENCES student_accounts(id)")
+    if isinstance(conn, PostgresConnection):
+        pg_schema = SCHEMA.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
+        conn.executescript(pg_schema)
+        order_columns = {row["column_name"] for row in conn.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'orders'"
+        ).fetchall()}
+        if "student_id" not in order_columns:
+            conn.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS student_id BIGINT REFERENCES student_accounts(id)")
+    else:
+        conn.executescript(SCHEMA)
+        order_columns = {row["name"] for row in conn.execute("PRAGMA table_info(orders)").fetchall()}
+        if "student_id" not in order_columns:
+            conn.execute("ALTER TABLE orders ADD COLUMN student_id INTEGER REFERENCES student_accounts(id)")
 
     if conn.execute("SELECT COUNT(*) FROM products").fetchone()[0] == 0:
         for item in SAMPLE_PRODUCTS:  # loop over the sample menu list
@@ -356,31 +406,6 @@ def safe_next_url(value, fallback):
     if value and value.startswith("/") and not value.startswith("//"):
         return value
     return fallback
-
-
-def send_email(to_address, subject, body):
-    """Send transactional email using SMTP settings supplied by the school/admin."""
-    host = os.environ.get("SMTP_HOST", "").strip()
-    username = os.environ.get("SMTP_USERNAME", "").strip()
-    password = os.environ.get("SMTP_PASSWORD", "")
-    sender = os.environ.get("SMTP_FROM", "").strip()
-    if not all((host, username, password, sender)):
-        raise RuntimeError("Email delivery is not configured.")
-    message = EmailMessage()
-    message["From"] = sender
-    message["To"] = to_address
-    message["Subject"] = subject
-    message.set_content(body)
-    port = int(os.environ.get("SMTP_PORT", "587"))
-    if port == 465:
-        with smtplib.SMTP_SSL(host, port, timeout=15) as server:
-            server.login(username, password)
-            server.send_message(message)
-    else:
-        with smtplib.SMTP(host, port, timeout=15) as server:
-            server.starttls()
-            server.login(username, password)
-            server.send_message(message)
 
 
 def get_student_token():
@@ -558,11 +583,11 @@ def place_order(db, student_token, student_name, cart, pickup_date, slot_id, stu
         code = make_pickup_code(db)
         cursor = db.execute(
             "INSERT INTO orders (student_token, student_id, student_name, pickup_slot_id, pickup_date, "
-            "pickup_code, status, total, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "pickup_code, status, total, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
             (student_token, student_id, student_name, slot_id, pickup_date, code, "Order placed",
              total, get_now().isoformat(timespec="seconds")),
         )
-        order_id = cursor.lastrowid
+        order_id = cursor.fetchone()["id"]
 
         for product, quantity in checked_lines:
             db.execute(
@@ -636,7 +661,7 @@ def template_helpers():
         "cart_count": sum(cart.values()),
         "is_staff": bool(session.get("staff_id")),
         "is_student": bool(session.get("student_id")),
-        "student_email": session.get("student_email", ""),
+        "student_phone": session.get("student_phone", ""),
         "categories": CATEGORIES,
         "statuses": STATUSES,
         "final_statuses": FINAL_STATUSES,
@@ -824,7 +849,15 @@ def my_orders():
                 "WHERE orders.student_token = ? AND orders.student_id IS NULL ORDER BY orders.id DESC",
                 (token,),
             ).fetchall()
-    return render_template("orders.html", orders=orders, items=load_order_items(db, orders))
+    notifications = []
+    if session.get("student_id"):
+        notifications = db.execute(
+            "SELECT id, message, created_at, read_at FROM student_notifications "
+            "WHERE student_id = ? ORDER BY id DESC LIMIT 20",
+            (session["student_id"],),
+        ).fetchall()
+    return render_template("orders.html", orders=orders, items=load_order_items(db, orders),
+                           notifications=notifications)
 
 
 @app.route("/orders/<int:order_id>/cancel", methods=["POST"])
@@ -840,7 +873,7 @@ def student_cancel(order_id):
         db.execute("UPDATE orders SET status = 'Cancelled' WHERE id = ?", (order_id,))
         restore_stock(db, order_id)
         db.execute("COMMIT")
-    except sqlite3.Error:
+    except DB_ERRORS:
         db.execute("ROLLBACK")
         flash("Could not cancel the order. Please try again.", "error")
         return redirect(url_for("my_orders"))
@@ -850,91 +883,54 @@ def student_cancel(order_id):
 
 
 # ---------------------------------------------------------------------------
-# 6a. Student email accounts
+# 6a. Student phone accounts (free in-app notifications)
 # ---------------------------------------------------------------------------
+
+def normalize_kz_phone(raw_phone):
+    digits = re.sub(r"\D", "", raw_phone or "")
+    if len(digits) == 10:
+        digits = "7" + digits
+    elif len(digits) == 11 and digits.startswith("8"):
+        digits = "7" + digits[1:]
+    if len(digits) != 11 or not digits.startswith("7"):
+        return None
+    return "+" + digits
+
 
 @app.route("/student/register", methods=["GET", "POST"])
 def student_register():
     if session.get("student_id"):
         return redirect(url_for("index"))
     if request.method == "POST":
-        email = request.form.get("email", "").strip().lower()
+        phone = normalize_kz_phone(request.form.get("phone", ""))
         password = request.form.get("password", "")
-        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) or len(email) > 254:
-            flash("Enter a valid email address.", "error")
+        if not phone:
+            flash("Enter a valid Kazakhstan phone number, for example +7 777 123 45 67.", "error")
         elif len(password) < 10:
             flash("Password must be at least 10 characters.", "error")
-        elif get_db().execute("SELECT id FROM student_accounts WHERE email = ?", (email,)).fetchone():
-            flash("An account with this email already exists. Please sign in.", "error")
-        else:
-            code = f"{secrets.randbelow(1000000):06d}"
-            now = get_now()
-            db = get_db()
-            db.execute(
-                "INSERT INTO email_verifications (email, password_hash, code_hash, expires_at, attempts, created_at) "
-                "VALUES (?, ?, ?, ?, 0, ?) ON CONFLICT(email) DO UPDATE SET "
-                "password_hash = excluded.password_hash, code_hash = excluded.code_hash, "
-                "expires_at = excluded.expires_at, attempts = 0, created_at = excluded.created_at",
-                (email, generate_password_hash(password), generate_password_hash(code),
-                 (now + timedelta(minutes=10)).isoformat(timespec="seconds"),
-                 now.isoformat(timespec="seconds")),
-            )
-            try:
-                send_email(email, "Verify your KANTEEN student account",
-                           f"Your KANTEEN verification code is {code}. It expires in 10 minutes.")
-            except (OSError, RuntimeError, smtplib.SMTPException, ValueError):
-                db.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
-                app.logger.exception("Could not send student verification email")
-                flash("Email verification is not available yet. Please try again later.", "error")
-            else:
-                session["pending_student_email"] = email
-                flash("We sent a 6-digit verification code to your email.", "success")
-                return redirect(url_for("student_verify"))
-    return render_template("student_register.html")
-
-
-@app.route("/student/verify", methods=["GET", "POST"])
-def student_verify():
-    email = session.get("pending_student_email")
-    if not email:
-        return redirect(url_for("student_register"))
-    if request.method == "POST":
-        code = request.form.get("code", "").strip()
-        db = get_db()
-        pending = db.execute("SELECT * FROM email_verifications WHERE email = ?", (email,)).fetchone()
-        if not pending:
-            flash("The verification request expired. Please register again.", "error")
-            return redirect(url_for("student_register"))
-        if datetime.fromisoformat(pending["expires_at"]) <= get_now():
-            db.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
-            flash("The code expired. Please register again.", "error")
-        elif pending["attempts"] >= 5:
-            db.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
-            flash("Too many incorrect attempts. Please register again.", "error")
-        elif not check_password_hash(pending["code_hash"], code):
-            db.execute("UPDATE email_verifications SET attempts = attempts + 1 WHERE email = ?", (email,))
-            flash("That code is not correct.", "error")
+        elif get_db().execute("SELECT id FROM student_accounts WHERE phone = ?", (phone,)).fetchone():
+            flash("An account with this phone number already exists. Please sign in.", "error")
         else:
             now = get_now().isoformat(timespec="seconds")
             try:
-                db.execute(
-                    "INSERT INTO student_accounts (email, password_hash, created_at, email_verified_at) VALUES (?, ?, ?, ?)",
-                    (email, pending["password_hash"], now, now),
+                get_db().execute(
+                    "INSERT INTO student_accounts (phone, password_hash, created_at, phone_verified_at) "
+                    "VALUES (?, ?, ?, NULL)",
+                    (phone, generate_password_hash(password), now),
                 )
-            except sqlite3.IntegrityError:
-                flash("An account with this email already exists. Please sign in.", "error")
-                db.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
-                session.pop("pending_student_email", None)
+            except DB_INTEGRITY_ERRORS:
+                flash("An account with this phone number already exists. Please sign in.", "error")
                 return redirect(url_for("student_login"))
-            db.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
-            account = db.execute("SELECT id, email FROM student_accounts WHERE email = ?", (email,)).fetchone()
+            account = get_db().execute(
+                "SELECT id, phone FROM student_accounts WHERE phone = ?", (phone,)
+            ).fetchone()
             session.clear()
             session["student_id"] = account["id"]
-            session["student_email"] = account["email"]
+            session["student_phone"] = account["phone"]
             session["csrf_token"] = secrets.token_urlsafe(32)
-            flash("Your email is verified. Welcome to KANTEEN!", "success")
+            flash("Account created. Phone ownership is not verified; notifications appear inside KANTEEN.", "success")
             return redirect(url_for("index"))
-    return render_template("student_verify.html", email=email)
+    return render_template("student_register.html")
 
 
 @app.route("/student/login", methods=["GET", "POST"])
@@ -942,17 +938,19 @@ def student_login():
     if session.get("student_id"):
         return redirect(url_for("index"))
     if request.method == "POST":
-        email = request.form.get("email", "").strip().lower()
+        phone = normalize_kz_phone(request.form.get("phone", ""))
         password = request.form.get("password", "")
-        account = get_db().execute("SELECT * FROM student_accounts WHERE email = ?", (email,)).fetchone()
+        account = get_db().execute(
+            "SELECT * FROM student_accounts WHERE phone = ?", (phone or "",)
+        ).fetchone()
         if account and check_password_hash(account["password_hash"], password):
             session.clear()
             session["student_id"] = account["id"]
-            session["student_email"] = account["email"]
+            session["student_phone"] = account["phone"]
             session["csrf_token"] = secrets.token_urlsafe(32)
             flash("You are signed in.", "success")
             return redirect(safe_next_url(request.form.get("next"), url_for("index")))
-        flash("Email or password is incorrect.", "error")
+        flash("Phone number or password is incorrect.", "error")
     return render_template("student_login.html",
                            next_url=safe_next_url(request.args.get("next"), url_for("index")))
 
@@ -960,10 +958,37 @@ def student_login():
 @app.route("/student/logout", methods=["POST"])
 def student_logout():
     session.pop("student_id", None)
-    session.pop("student_email", None)
+    session.pop("student_phone", None)
     session["csrf_token"] = secrets.token_urlsafe(32)
     flash("You have signed out.", "success")
     return redirect(url_for("index"))
+
+
+@app.route("/notifications/unread")
+def unread_notifications():
+    if not session.get("student_id"):
+        return jsonify(notifications=[])
+    rows = get_db().execute(
+        "SELECT id, message, created_at FROM student_notifications "
+        "WHERE student_id = ? AND read_at IS NULL ORDER BY id DESC LIMIT 20",
+        (session["student_id"],),
+    ).fetchall()
+    return jsonify(notifications=[
+        {"id": row["id"], "message": row["message"], "created_at": row["created_at"]}
+        for row in rows
+    ])
+
+
+@app.route("/notifications/read", methods=["POST"])
+def mark_notifications_read():
+    if session.get("student_id"):
+        get_db().execute(
+            "UPDATE student_notifications SET read_at = ? "
+            "WHERE student_id = ? AND read_at IS NULL",
+            (get_now().isoformat(timespec="seconds"), session["student_id"]),
+        )
+        flash("Notifications marked as read.", "success")
+    return redirect(url_for("my_orders"))
 
 
 # ---------------------------------------------------------------------------
@@ -1071,7 +1096,7 @@ def staff_update_status(order_id):
         db.execute("ROLLBACK")
         flash(str(error), "error")
         return redirect(back)
-    except sqlite3.Error:
+    except DB_ERRORS:
         db.execute("ROLLBACK")
         flash("Database error. Please try again.", "error")
         return redirect(back)
@@ -1079,18 +1104,16 @@ def staff_update_status(order_id):
     # Send a transactional email when staff updates an account-linked order.
     if order["student_id"]:
         student = db.execute(
-            "SELECT email FROM student_accounts WHERE id = ?", (order["student_id"],)
+            "SELECT id FROM student_accounts WHERE id = ?", (order["student_id"],)
         ).fetchone()
         if student:
-            try:
-                send_email(
-                    student["email"],
-                    f"KANTEEN order {order['pickup_code']}: {new_status}",
-                    f"Your KANTEEN order {order['pickup_code']} is now: {new_status}. "
-                    "Sign in to KANTEEN and open My orders for details.",
-                )
-            except (OSError, RuntimeError, smtplib.SMTPException, ValueError):
-                app.logger.exception("Could not send order status email")
+            db.execute(
+                "INSERT INTO student_notifications (student_id, order_id, message, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (student["id"], order_id,
+                 f"Order {order['pickup_code']} status changed: {new_status}.",
+                 get_now().isoformat(timespec="seconds")),
+            )
 
     flash(f"Order {order['pickup_code']} → {new_status}.", "success")
     return redirect(back)
