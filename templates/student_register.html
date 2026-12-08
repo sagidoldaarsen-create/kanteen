@@ -1,7 +1,28 @@
-{% extends "base.html" %}{% block title %}Create student account · KANTEEN{% endblock %}{% block content %}
-<section class="page-wrap narrow login-wrap"><div class="eyebrow muted">STUDENT ACCOUNT</div><h1>Create account<span class="orange-dot">.</span></h1><p>Register with your Kazakhstan phone number. Your orders and KANTEEN notifications will stay linked to this account.</p>
-<form class="checkout-form" method="post" action="{{ url_for('student_register') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-<label class="field-label" for="phone">Phone number</label><input class="text-input" id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 777 123 45 67" maxlength="20" required>
-<label class="field-label" for="password">Password</label><input class="text-input" id="password" name="password" type="password" autocomplete="new-password" minlength="10" required><p class="small-note">Use at least 10 characters. Keep your password private.</p>
-<p class="small-note">No SMS is sent in the free version. Phone ownership is not verified yet; status updates appear in your KANTEEN account.</p>
-<button class="button primary full" type="submit">Create account</button></form><p>Already registered? <a href="{{ url_for('student_login') }}">Sign in</a></p></section>{% endblock %}
+{% extends "base.html" %}
+{% block title %}Create student account · KANTEEN{% endblock %}
+{% block content %}
+<section class="page-wrap narrow login-wrap">
+  <div class="eyebrow muted">STUDENT ACCOUNT</div>
+  <h1>Create account<span class="orange-dot">.</span></h1>
+  <p>Create your student profile to keep your orders and KANTEEN notifications together.</p>
+  <form class="checkout-form" method="post" action="{{ url_for('student_register') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="field-label" for="username">Username</label>
+    <input class="text-input" id="username" name="username" type="text" autocomplete="username" placeholder="e.g. arsen_08" minlength="3" maxlength="20" pattern="[A-Za-zА-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі0-9_.-]+" required>
+    <p class="small-note">3–20 characters. Use letters, numbers, dot, dash or underscore. This name is shown in your personal account.</p>
+
+    <label class="field-label" for="class_name">Class</label>
+    <input class="text-input" id="class_name" name="class_name" type="text" autocomplete="off" placeholder="e.g. 8A or 8Ә" maxlength="12" required>
+
+    <label class="field-label" for="phone">Phone number</label>
+    <input class="text-input" id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 777 123 45 67" maxlength="20" required>
+
+    <label class="field-label" for="password">Password</label>
+    <input class="text-input" id="password" name="password" type="password" autocomplete="new-password" minlength="10" required>
+    <p class="small-note">Use at least 10 characters. Keep your password private.</p>
+    <p class="small-note">No SMS is sent in the free version. Phone ownership is not verified yet.</p>
+    <button class="button primary full" type="submit">Create account</button>
+  </form>
+  <p>Already registered? <a href="{{ url_for('student_login') }}">Sign in</a></p>
+</section>
+{% endblock %}
