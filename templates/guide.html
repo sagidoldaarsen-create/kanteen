@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}KANTEEN · Guide{% endblock %}
+{% block content %}
+<section class="page-wrap">
+  <div class="page-heading">
+    <div class="eyebrow muted">KANTEEN · QUICK GUIDE / ҚЫСҚАША НҰСҚАУЛЫҚ</div>
+    <h1>How to use KANTEEN<span class="orange-dot">.</span></h1>
+    <p>Инструкция для учеников и сотрудников столовой · Оқушылар мен асхана қызметкерлеріне арналған нұсқаулық</p>
+  </div>
+
+  <section class="admin-section">
+    <div class="eyebrow muted">01 · STUDENTS / ОҚУШЫЛАР</div>
+    <div class="summary-card">
+      <h2>For students / Оқушыларға</h2>
+      <ol>
+        <li><b>Create an account / Аккаунт ашу:</b> open <a href="{{ url_for('student_register') }}">Create account</a>, enter your Kazakhstan phone number and a password of at least 10 characters. / Тіркелу бетіне кіріп, Қазақстан нөмірін және кемінде 10 таңбалы құпиясөзді енгіз.</li>
+        <li><b>Choose food / Тағам таңдау:</b> browse the menu, add items to your cart and check the quantities. / Мәзірден тағам таңдап, себетке қос және санын тексер.</li>
+        <li><b>Choose pickup / Алу уақытын таңдау:</b> select an available school break time at checkout. / Тапсырысты алу үшін қолжетімді үзіліс уақытын таңда.</li>
+        <li><b>Track your order / Тапсырысты бақылау:</b> open <a href="{{ url_for('my_orders') }}">My orders</a> to see order status, pickup code and in-site notifications. / «Менің тапсырыстарым» бөлімінен мәртебені, алу кодын және сайт ішіндегі хабарламаларды көр.</li>
+        <li><b>Collect your food / Тағамды алу:</b> show the pickup code to canteen staff. / Алу кодын асхана қызметкеріне көрсет.</li>
+      </ol>
+      <p class="small-note">Phone numbers are not SMS-verified in this version. Notifications appear inside KANTEEN only; SMS and WhatsApp are not connected. / Бұл нұсқада телефон нөмірі SMS арқылы расталмайды. Хабарламалар тек KANTEEN ішінде көрсетіледі.</p>
+    </div>
+  </section>
+
+  <section class="admin-section">
+    <div class="eyebrow muted">02 · CANTEEN STAFF / АСХАНА ҚЫЗМЕТКЕРЛЕРІ</div>
+    <div class="summary-card">
+      <h2>For canteen staff / Асхана қызметкерлеріне</h2>
+      <ol>
+        <li><b>Sign in / Кіру:</b> use the staff account provided by the school administrator. Do not share the password. / Мектеп әкімшілігі берген қызметкер аккаунтымен кір. Құпиясөзді ешкімге берме.</li>
+        <li><b>Manage orders / Тапсырыстарды басқару:</b> open the Staff dashboard, select the date and filter orders by status. / Қызметкер панелінде күнді таңдап, тапсырыстарды мәртебесі бойынша сүз.</li>
+        <li><b>Update status / Мәртебені өзгерту:</b> change an order to Preparing, Ready for pickup or Picked up when that step is actually complete. / Тапсырыстың мәртебесін нақты орындалған кезеңге сәйкес өзгерт.</li>
+        <li><b>Manage the menu / Мәзірді басқару:</b> update prices, stock and availability in the menu section. / Мәзір бөлімінде бағаны, қорды және қолжетімділікті жаңарт.</li>
+      </ol>
+      <p class="small-note">Only authorized staff should access student orders and phone numbers. / Оқушылардың тапсырыстары мен телефон нөмірлеріне тек рұқсаты бар қызметкерлер кіре алады.</p>
+    </div>
+  </section>
+
+  <section class="admin-section">
+    <div class="eyebrow muted">03 · DATA & PAYMENTS / ДЕРЕКТЕР ЖӘНЕ ТӨЛЕМ</div>
+    <div class="summary-card">
+      <h2>What is saved? / Қандай деректер сақталады?</h2>
+      <p>Student accounts, order history and in-site notifications are stored in the configured database. On the live Vercel site, durable storage requires PostgreSQL to be connected with the <code>DATABASE_URL</code> environment variable. Without it, the Vercel SQLite fallback is temporary and must not be used for real orders.</p>
+      <p>Оқушы аккаунттары, тапсырыстар тарихы және сайт ішіндегі хабарламалар бапталған дерекқорда сақталады. Vercel сайтында тұрақты сақтау үшін PostgreSQL және <code>DATABASE_URL</code> қажет. Онсыз Vercel-дегі SQLite уақытша ғана.</p>
+      <p><b>Payments / Төлем:</b> Kaspi and online payments are not connected yet. Do not pay through this demo or treat an order as paid. Payment will be enabled only after the school approves a provider and its server-side payment confirmation.</p>
+      <p>Kaspi және онлайн төлем әлі қосылмаған. Мектеп төлем провайдерін мақұлдап, серверлік растау қосылғанша бұл демо арқылы төлем жасама.</p>
+    </div>
+  </section>
+  <p><a class="button secondary" href="{{ url_for('index') }}">← Back to menu / Мәзірге оралу</a></p>
+</section>
+{% endblock %}
