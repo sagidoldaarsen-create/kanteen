@@ -6,7 +6,10 @@ KANTEEN is a Flask website where students choose canteen food before a break, se
 
 ### Students
 - Menu, search, category filters and cart.
-- Student accounts using a Kazakhstan phone number and password.
+- Student accounts using a unique username, school class, Kazakhstan phone number and password.
+- Personal student dashboard at `/account` with profile details, total/active order counts, unread notification count and recent orders.
+- Student navigation links to the personal dashboard; successful registration opens it automatically.
+- Existing student databases are migrated to add username and class fields without deleting existing accounts.
 - Phone normalization supports formats such as `+7 777 123 45 67`, `8 777 123 45 67` and `7771234567`.
 - Order history is linked to the signed-in account across devices when a persistent database is configured.
 - In-site notifications are created when staff changes an account-linked order status. The My Orders page checks for new notifications every 15 seconds.
