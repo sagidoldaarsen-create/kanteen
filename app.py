@@ -15,8 +15,11 @@ Run locally with:  python app.py   then open http://127.0.0.1:5000
 """
 
 import os
+import re
 import secrets
+import smtplib
 import sqlite3
+from email.message import EmailMessage
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
@@ -184,6 +187,23 @@ CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS student_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    email_verified_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS email_verifications (
+    email TEXT PRIMARY KEY COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
 """
 
 _initialized_databases = set()  # remembers which database files are ready
@@ -202,6 +222,11 @@ def connect_db(path):
 def init_db(conn):
     """Create the tables and add sample data when the database is empty."""
     conn.executescript(SCHEMA)
+
+    # Additive migration for databases created by earlier KANTEEN versions.
+    order_columns = {row["name"] for row in conn.execute("PRAGMA table_info(orders)").fetchall()}
+    if "student_id" not in order_columns:
+        conn.execute("ALTER TABLE orders ADD COLUMN student_id INTEGER REFERENCES student_accounts(id)")
 
     if conn.execute("SELECT COUNT(*) FROM products").fetchone()[0] == 0:
         for item in SAMPLE_PRODUCTS:  # loop over the sample menu list
@@ -331,6 +356,31 @@ def safe_next_url(value, fallback):
     if value and value.startswith("/") and not value.startswith("//"):
         return value
     return fallback
+
+
+def send_email(to_address, subject, body):
+    """Send transactional email using SMTP settings supplied by the school/admin."""
+    host = os.environ.get("SMTP_HOST", "").strip()
+    username = os.environ.get("SMTP_USERNAME", "").strip()
+    password = os.environ.get("SMTP_PASSWORD", "")
+    sender = os.environ.get("SMTP_FROM", "").strip()
+    if not all((host, username, password, sender)):
+        raise RuntimeError("Email delivery is not configured.")
+    message = EmailMessage()
+    message["From"] = sender
+    message["To"] = to_address
+    message["Subject"] = subject
+    message.set_content(body)
+    port = int(os.environ.get("SMTP_PORT", "587"))
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=15) as server:
+            server.login(username, password)
+            server.send_message(message)
+    else:
+        with smtplib.SMTP(host, port, timeout=15) as server:
+            server.starttls()
+            server.login(username, password)
+            server.send_message(message)
 
 
 def get_student_token():
@@ -585,6 +635,8 @@ def template_helpers():
         "csrf_token": get_csrf_token,
         "cart_count": sum(cart.values()),
         "is_staff": bool(session.get("staff_id")),
+        "is_student": bool(session.get("student_id")),
+        "student_email": session.get("student_email", ""),
         "categories": CATEGORIES,
         "statuses": STATUSES,
         "final_statuses": FINAL_STATUSES,
@@ -706,12 +758,20 @@ def cart_remove():
 @app.route("/checkout", methods=["GET", "POST"])
 def checkout():
     db = get_db()
+    if not session.get("student_id"):
+        flash("Create a student account or sign in before checkout.", "error")
+        return redirect(url_for("student_login", next=url_for("checkout")))
     cart = get_cart()
     if not cart:
         flash("Your cart is empty. Add something from the menu first.", "error")
         return redirect(url_for("index"))
 
     if request.method == "POST":
+        # Payment stays disabled until the school approves and configures Kaspi.
+        # Never create an unpaid order when the agreed flow requires prepayment.
+        flash("Online payment is not configured yet. Orders will open after the school approves the Kaspi setup.", "error")
+        return redirect(url_for("checkout"))
+
         name = request.form.get("student_name", "").strip()[:MAX_NAME_LENGTH]
         pickup = request.form.get("pickup", "")
         pickup_date, _, slot_text = pickup.partition("|")
@@ -738,13 +798,21 @@ def checkout():
 
 
 def get_own_order(db, order_id):
-    """Load an order only if it belongs to this browser's student token."""
-    order = db.execute(
-        "SELECT orders.*, pickup_slots.start_time, pickup_slots.end_time, pickup_slots.label "
-        "FROM orders JOIN pickup_slots ON pickup_slots.id = orders.pickup_slot_id "
-        "WHERE orders.id = ? AND orders.student_token = ?",
-        (order_id, session.get("student_token", "")),
-    ).fetchone()
+    """Load an order only if it belongs to the signed-in account or legacy browser token."""
+    if session.get("student_id"):
+        order = db.execute(
+            "SELECT orders.*, pickup_slots.start_time, pickup_slots.end_time, pickup_slots.label "
+            "FROM orders JOIN pickup_slots ON pickup_slots.id = orders.pickup_slot_id "
+            "WHERE orders.id = ? AND orders.student_id = ?",
+            (order_id, session["student_id"]),
+        ).fetchone()
+    else:
+        order = db.execute(
+            "SELECT orders.*, pickup_slots.start_time, pickup_slots.end_time, pickup_slots.label "
+            "FROM orders JOIN pickup_slots ON pickup_slots.id = orders.pickup_slot_id "
+            "WHERE orders.id = ? AND orders.student_token = ? AND orders.student_id IS NULL",
+            (order_id, session.get("student_token", "")),
+        ).fetchone()
     if order is None:
         abort(404)
     return order
@@ -761,15 +829,23 @@ def confirmation(order_id):
 @app.route("/orders")
 def my_orders():
     db = get_db()
-    token = session.get("student_token")
     orders = []
-    if token:
+    if session.get("student_id"):
         orders = db.execute(
             "SELECT orders.*, pickup_slots.start_time, pickup_slots.end_time "
             "FROM orders JOIN pickup_slots ON pickup_slots.id = orders.pickup_slot_id "
-            "WHERE orders.student_token = ? ORDER BY orders.id DESC",
-            (token,),
+            "WHERE orders.student_id = ? ORDER BY orders.id DESC",
+            (session["student_id"],),
         ).fetchall()
+    else:
+        token = session.get("student_token")
+        if token:
+            orders = db.execute(
+                "SELECT orders.*, pickup_slots.start_time, pickup_slots.end_time "
+                "FROM orders JOIN pickup_slots ON pickup_slots.id = orders.pickup_slot_id "
+                "WHERE orders.student_token = ? AND orders.student_id IS NULL ORDER BY orders.id DESC",
+                (token,),
+            ).fetchall()
     return render_template("orders.html", orders=orders, items=load_order_items(db, orders))
 
 
@@ -792,6 +868,124 @@ def student_cancel(order_id):
         return redirect(url_for("my_orders"))
     flash(f"Order {order['pickup_code']} was cancelled.", "success")
     return redirect(url_for("my_orders"))
+
+
+
+# ---------------------------------------------------------------------------
+# 6a. Student email accounts
+# ---------------------------------------------------------------------------
+
+@app.route("/student/register", methods=["GET", "POST"])
+def student_register():
+    if session.get("student_id"):
+        return redirect(url_for("index"))
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) or len(email) > 254:
+            flash("Enter a valid email address.", "error")
+        elif len(password) < 10:
+            flash("Password must be at least 10 characters.", "error")
+        elif get_db().execute("SELECT id FROM student_accounts WHERE email = ?", (email,)).fetchone():
+            flash("An account with this email already exists. Please sign in.", "error")
+        else:
+            code = f"{secrets.randbelow(1000000):06d}"
+            now = get_now()
+            db = get_db()
+            db.execute(
+                "INSERT INTO email_verifications (email, password_hash, code_hash, expires_at, attempts, created_at) "
+                "VALUES (?, ?, ?, ?, 0, ?) ON CONFLICT(email) DO UPDATE SET "
+                "password_hash = excluded.password_hash, code_hash = excluded.code_hash, "
+                "expires_at = excluded.expires_at, attempts = 0, created_at = excluded.created_at",
+                (email, generate_password_hash(password), generate_password_hash(code),
+                 (now + timedelta(minutes=10)).isoformat(timespec="seconds"),
+                 now.isoformat(timespec="seconds")),
+            )
+            try:
+                send_email(email, "Verify your KANTEEN student account",
+                           f"Your KANTEEN verification code is {code}. It expires in 10 minutes.")
+            except (OSError, RuntimeError, smtplib.SMTPException, ValueError):
+                db.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
+                app.logger.exception("Could not send student verification email")
+                flash("Email verification is not available yet. Please try again later.", "error")
+            else:
+                session["pending_student_email"] = email
+                flash("We sent a 6-digit verification code to your email.", "success")
+                return redirect(url_for("student_verify"))
+    return render_template("student_register.html")
+
+
+@app.route("/student/verify", methods=["GET", "POST"])
+def student_verify():
+    email = session.get("pending_student_email")
+    if not email:
+        return redirect(url_for("student_register"))
+    if request.method == "POST":
+        code = request.form.get("code", "").strip()
+        db = get_db()
+        pending = db.execute("SELECT * FROM email_verifications WHERE email = ?", (email,)).fetchone()
+        if not pending:
+            flash("The verification request expired. Please register again.", "error")
+            return redirect(url_for("student_register"))
+        if datetime.fromisoformat(pending["expires_at"]) <= get_now():
+            db.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
+            flash("The code expired. Please register again.", "error")
+        elif pending["attempts"] >= 5:
+            db.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
+            flash("Too many incorrect attempts. Please register again.", "error")
+        elif not check_password_hash(pending["code_hash"], code):
+            db.execute("UPDATE email_verifications SET attempts = attempts + 1 WHERE email = ?", (email,))
+            flash("That code is not correct.", "error")
+        else:
+            now = get_now().isoformat(timespec="seconds")
+            try:
+                db.execute(
+                    "INSERT INTO student_accounts (email, password_hash, created_at, email_verified_at) VALUES (?, ?, ?, ?)",
+                    (email, pending["password_hash"], now, now),
+                )
+            except sqlite3.IntegrityError:
+                flash("An account with this email already exists. Please sign in.", "error")
+                db.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
+                session.pop("pending_student_email", None)
+                return redirect(url_for("student_login"))
+            db.execute("DELETE FROM email_verifications WHERE email = ?", (email,))
+            account = db.execute("SELECT id, email FROM student_accounts WHERE email = ?", (email,)).fetchone()
+            session.clear()
+            session["student_id"] = account["id"]
+            session["student_email"] = account["email"]
+            session["csrf_token"] = secrets.token_urlsafe(32)
+            flash("Your email is verified. Welcome to KANTEEN!", "success")
+            return redirect(url_for("index"))
+    return render_template("student_verify.html", email=email)
+
+
+@app.route("/student/login", methods=["GET", "POST"])
+def student_login():
+    if session.get("student_id"):
+        return redirect(url_for("index"))
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+        account = get_db().execute("SELECT * FROM student_accounts WHERE email = ?", (email,)).fetchone()
+        if account and check_password_hash(account["password_hash"], password):
+            session.clear()
+            session["student_id"] = account["id"]
+            session["student_email"] = account["email"]
+            session["csrf_token"] = secrets.token_urlsafe(32)
+            flash("You are signed in.", "success")
+            return redirect(safe_next_url(request.form.get("next"), url_for("index")))
+        flash("Email or password is incorrect.", "error")
+    return render_template("student_login.html",
+                           next_url=safe_next_url(request.args.get("next"), url_for("index")))
+
+
+@app.route("/student/logout", methods=["POST"])
+def student_logout():
+    session.pop("student_id", None)
+    session.pop("student_email", None)
+    session["csrf_token"] = secrets.token_urlsafe(32)
+    flash("You have signed out.", "success")
+    return redirect(url_for("index"))
 
 
 # ---------------------------------------------------------------------------
