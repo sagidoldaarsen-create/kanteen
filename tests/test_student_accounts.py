@@ -33,6 +33,8 @@ def register_student(client, phone="8 777 123 45 67"):
         data={
             "csrf_token": csrf_from(page),
             "phone": phone,
+            "username": "test_student",
+            "class_name": "8A",
             "password": "safe-password-123",
         },
         follow_redirects=True,
@@ -276,3 +278,42 @@ def test_repeated_student_cancellation_restores_stock_only_once(tmp_path):
     assert order["status"] == "Cancelled"
     assert stock == 25
     assert notices == 1
+
+
+def test_student_account_dashboard_shows_profile_and_order_stats(tmp_path):
+    configure_test_app(tmp_path)
+    client = kanteen.app.test_client()
+    register_student(client)
+
+    response = client.get("/account")
+
+    assert response.status_code == 200
+    assert b"test_student" in response.data
+    assert b"8A" in response.data
+    assert b"+77771234567" in response.data
+    assert b"TOTAL ORDERS" in response.data
+    assert b"Orders &amp; notifications" in response.data
+
+
+def test_registration_rejects_duplicate_username(tmp_path):
+    configure_test_app(tmp_path)
+    client = kanteen.app.test_client()
+    register_student(client)
+    logout_page = client.get("/")
+    client.post("/student/logout", data={"csrf_token": csrf_from(logout_page)})
+
+    page = client.get("/student/register")
+    response = client.post(
+        "/student/register",
+        data={
+            "csrf_token": csrf_from(page),
+            "phone": "+7 701 555 44 33",
+            "username": "TEST_STUDENT",
+            "class_name": "8B",
+            "password": "another-safe-password",
+        },
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert b"username is already taken" in response.data
