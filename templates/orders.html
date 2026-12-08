@@ -1,2 +1,25 @@
 {% extends "base.html" %}{% block title %}My orders · KANTEEN{% endblock %}{% block content %}
-<section class="page-wrap"><div class="page-heading"><div class="eyebrow muted">YOUR RECENT ACTIVITY</div><h1>My orders<span class="orange-dot">.</span></h1><p>{% if is_student %}Your orders are linked to {{ student_email }}.{% else %}Sign in to see orders linked to your student account. Older demo orders may remain linked to this browser.{% endif %}</p></div>{% if orders %}<div class="staff-orders">{% for order in orders %}<article class="staff-order"><div class="staff-order-head"><div><span class="order-number">PICKUP CODE {{ order.pickup_code }}</span><span class="hint">{{ order.pickup_date }} · {{ order.start_time }}–{{ order.end_time }}</span></div><span class="status-pill">{{ order.status }}</span></div><ul class="staff-items">{% for line in items[order.id] %}<li>{{ line.quantity }} × {{ line.product_name }} — ₸{{ '{:,}'.format(line.unit_price * line.quantity) }}</li>{% endfor %}</ul><div class="staff-order-foot"><b>Total ₸{{ '{:,}'.format(order.total) }}</b>{% if order.status == 'Order placed' %}<form method="post" action="{{ url_for('student_cancel', order_id=order.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button secondary">Cancel order</button></form>{% endif %}</div></article>{% endfor %}</div>{% else %}<div class="empty-panel"><h2>No orders yet.</h2><p>After you place an order, its pickup code will appear here.</p><a class="button primary" href="{{ url_for('index') }}">Browse the menu →</a></div>{% endif %}</section>{% endblock %}
+<section class="page-wrap"><div class="page-heading"><div class="eyebrow muted">YOUR RECENT ACTIVITY</div><h1>My orders<span class="orange-dot">.</span></h1><p>{% if is_student %}Your orders are linked to {{ student_phone }}.{% else %}Sign in to see orders linked to your student account. Older demo orders may remain linked to this browser.{% endif %}</p></div>
+{% if is_student %}<section class="empty-panel" id="notifications-panel" aria-live="polite"><h2>Notifications</h2><ul id="notification-list">{% for notice in notifications if not notice.read_at %}<li>{{ notice.message }} <span class="hint">{{ notice.created_at }}</span></li>{% endfor %}</ul>{% if notifications|selectattr('read_at','none')|list %}<form method="post" action="{{ url_for('mark_notifications_read') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button secondary" type="submit">Mark as read</button></form>{% else %}<p class="small-note" id="no-notifications">No new notifications. This page checks for updates automatically.</p>{% endif %}</section>
+<script>
+(() => {
+  const list = document.getElementById('notification-list');
+  const empty = document.getElementById('no-notifications');
+  async function refreshNotifications() {
+    try {
+      const response = await fetch('{{ url_for("unread_notifications") }}', { credentials: 'same-origin' });
+      if (!response.ok) return;
+      const data = await response.json();
+      list.replaceChildren();
+      for (const item of data.notifications) {
+        const li = document.createElement('li');
+        li.textContent = item.message + ' · ' + item.created_at;
+        list.appendChild(li);
+      }
+      if (empty) empty.hidden = data.notifications.length > 0;
+    } catch (_) { /* Keep the last visible state if the connection is offline. */ }
+  }
+  window.setInterval(refreshNotifications, 15000);
+})();
+</script>{% endif %}
+{% if orders %}<div class="staff-orders">{% for order in orders %}<article class="staff-order"><div class="staff-order-head"><div><span class="order-number">PICKUP CODE {{ order.pickup_code }}</span><span class="hint">{{ order.pickup_date }} · {{ order.start_time }}–{{ order.end_time }}</span></div><span class="status-pill">{{ order.status }}</span></div><ul class="staff-items">{% for line in items[order.id] %}<li>{{ line.quantity }} × {{ line.product_name }} — ₸{{ '{:,}'.format(line.unit_price * line.quantity) }}</li>{% endfor %}</ul><div class="staff-order-foot"><b>Total ₸{{ '{:,}'.format(order.total) }}</b>{% if order.status == 'Order placed' %}<form method="post" action="{{ url_for('student_cancel', order_id=order.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button secondary">Cancel order</button></form>{% endif %}</div></article>{% endfor %}</div>{% else %}<div class="empty-panel"><h2>No orders yet.</h2><p>After you place an order, its pickup code will appear here.</p><a class="button primary" href="{{ url_for('index') }}">Browse the menu →</a></div>{% endif %}</section>{% endblock %}
