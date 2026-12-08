@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}My account · KANTEEN{% endblock %}
+{% block content %}
+<section class="page-wrap">
+  <div class="page-heading">
+    <div class="eyebrow muted">STUDENT PERSONAL AREA</div>
+    <h1>My account<span class="orange-dot">.</span></h1>
+    <p>Welcome, {{ account.username }}. Here is your KANTEEN overview.</p>
+  </div>
+  <section class="summary-card" style="margin-bottom:22px">
+    <div class="eyebrow muted">YOUR PROFILE</div>
+    <h2 style="margin-bottom:18px">{{ account.username }}</h2>
+    <div class="summary-row"><span>Class</span><b>{{ account.class_name or "Not specified" }}</b></div>
+    <div class="summary-row"><span>Phone</span><b>{{ account.phone }}</b></div>
+    <div class="summary-row"><span>Member since</span><b>{{ account.created_at[:10] }}</b></div>
+  </section>
+  <div class="product-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:28px">
+    <div class="summary-card"><div class="eyebrow muted">TOTAL ORDERS</div><h2>{{ stats.orders }}</h2><p class="small-note">All your orders</p></div>
+    <div class="summary-card"><div class="eyebrow muted">ACTIVE</div><h2>{{ stats.active }}</h2><p class="small-note">Not completed yet</p></div>
+    <div class="summary-card"><div class="eyebrow muted">NEW NOTICES</div><h2>{{ stats.unread }}</h2><p class="small-note">Unread notifications</p></div>
+  </div>
+  <div class="section-heading"><div><div class="eyebrow muted">LATEST ACTIVITY</div><h2>Recent orders</h2></div><a class="button secondary" href="{{ url_for('my_orders') }}">All orders →</a></div>
+  {% if recent_orders %}
+    <div class="staff-orders">
+    {% for order in recent_orders %}
+      <article class="staff-order">
+        <div class="staff-order-head">
+          <div><span class="order-number">PICKUP CODE {{ order.pickup_code }}</span><span class="hint">{{ order.pickup_date }} · {{ order.start_time }}–{{ order.end_time }}</span></div>
+          <span class="status-pill">{{ order.status }}</span>
+        </div>
+        <div class="staff-order-foot"><b>{{ order.total|tenge }}</b></div>
+      </article>
+    {% endfor %}
+    </div>
+  {% else %}
+    <div class="empty-panel"><h2>No orders yet.</h2><p>Your future orders will appear here.</p><a class="button primary" href="{{ url_for('index') }}">Browse the menu →</a></div>
+  {% endif %}
+  <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:26px">
+    <a class="button primary" href="{{ url_for('index') }}">Order food</a>
+    <a class="button secondary" href="{{ url_for('my_orders') }}">Orders & notifications</a>
+    <form method="post" action="{{ url_for('student_logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="button secondary" type="submit">Sign out</button></form>
+  </div>
+</section>
+{% endblock %}
