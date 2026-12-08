@@ -1093,9 +1093,18 @@ def staff_update_status(order_id):
             raise OrderError("Order not found.")
         if order["status"] in FINAL_STATUSES:
             raise OrderError(f"Order {order['pickup_code']} is already {order['status'].lower()}.")
-        db.execute("UPDATE orders SET status = ? WHERE id = ?", (new_status, order_id))
-        if new_status == "Cancelled":
-            restore_stock(db, order_id)  # cancelled food goes back on the menu
+        if new_status != order["status"]:
+            db.execute("UPDATE orders SET status = ? WHERE id = ?", (new_status, order_id))
+            if new_status == "Cancelled":
+                restore_stock(db, order_id)  # cancelled food goes back on the menu
+            if order["student_id"]:
+                db.execute(
+                    "INSERT INTO student_notifications (student_id, order_id, message, created_at) "
+                    "VALUES (?, ?, ?, ?)",
+                    (order["student_id"], order_id,
+                     f"Order {order['pickup_code']} status changed: {new_status}.",
+                     get_now().isoformat(timespec="seconds")),
+                )
         db.execute("COMMIT")
     except OrderError as error:
         db.execute("ROLLBACK")
@@ -1105,16 +1114,6 @@ def staff_update_status(order_id):
         db.execute("ROLLBACK")
         flash("Database error. Please try again.", "error")
         return redirect(back)
-
-    # Keep the status change and its student notification in the same transaction.
-    if order["student_id"]:
-        db.execute(
-            "INSERT INTO student_notifications (student_id, order_id, message, created_at) "
-            "VALUES (?, ?, ?, ?)",
-            (order["student_id"], order_id,
-             f"Order {order['pickup_code']} status changed: {new_status}.",
-             get_now().isoformat(timespec="seconds")),
-        )
 
     flash(f"Order {order['pickup_code']} → {new_status}.", "success")
     return redirect(back)
