@@ -359,14 +359,43 @@ def create_staff_user(conn, username, password):
     )
 
 
+def initialize_database(conn, path):
+    """Initialize each database once, safely across concurrent server instances."""
+    if path in _initialized_databases:
+        return
+
+    if isinstance(conn, PostgresConnection):
+        # The process-local set avoids repeated checks, while this session lock
+        # serializes cold starts across separate Vercel/server worker instances.
+        lock_id = 724116203
+        conn.execute("SELECT pg_advisory_lock(?)", (lock_id,))
+        try:
+            # Another worker may have initialized the schema while we waited.
+            if path not in _initialized_databases:
+                init_db(conn)
+                _initialized_databases.add(path)
+        finally:
+            conn.execute("SELECT pg_advisory_unlock(?)", (lock_id,))
+        return
+
+    # Keep SQLite schema creation and seed data atomic as well.
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if path not in _initialized_databases:
+            init_db(conn)
+            _initialized_databases.add(path)
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
 def get_db():
     """Return the database connection for the current request."""
     if "db" not in g:
         path = app.config.get("DATABASE_URL") or app.config["DATABASE"]
         g.db = connect_db(path)
-        if path not in _initialized_databases:
-            init_db(g.db)
-            _initialized_databases.add(path)
+        initialize_database(g.db, path)
     return g.db
 
 
