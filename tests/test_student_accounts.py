@@ -56,10 +56,12 @@ def test_phone_registration_creates_account_without_paid_sms(tmp_path):
     with kanteen.app.app_context():
         conn = kanteen.connect_db(database)
         account = conn.execute(
-            "SELECT phone, password_hash, phone_verified_at FROM student_accounts WHERE id = ?",
+            "SELECT phone, password_hash, phone_verified_at, username, class_name FROM student_accounts WHERE id = ?",
             (student_id,),
         ).fetchone()
         assert account["phone"] == "+77771234567"
+        assert account["username"] == "test_student"
+        assert account["class_name"] == "8A"
         assert account["password_hash"] != "safe-password-123"
         assert account["phone_verified_at"] is None
         conn.close()
