@@ -198,7 +198,9 @@ CREATE TABLE IF NOT EXISTS student_accounts (
     phone TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    phone_verified_at TEXT
+    phone_verified_at TEXT,
+    username TEXT,
+    class_name TEXT
 );
 
 CREATE TABLE IF NOT EXISTS student_notifications (
@@ -275,6 +277,14 @@ def init_db(conn):
         ).fetchall()}
         if "student_id" not in order_columns:
             conn.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS student_id BIGINT REFERENCES student_accounts(id)")
+        student_columns = {row["column_name"] for row in conn.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'student_accounts'"
+        ).fetchall()}
+        if "username" not in student_columns:
+            conn.execute("ALTER TABLE student_accounts ADD COLUMN IF NOT EXISTS username TEXT")
+        if "class_name" not in student_columns:
+            conn.execute("ALTER TABLE student_accounts ADD COLUMN IF NOT EXISTS class_name TEXT")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS student_accounts_username_lower_idx ON student_accounts (LOWER(username)) WHERE username IS NOT NULL")
     else:
         # Execute statements individually: sqlite3.executescript() implicitly
         # commits an open transaction, defeating the initialization lock below.
@@ -284,6 +294,12 @@ def init_db(conn):
         order_columns = {row["name"] for row in conn.execute("PRAGMA table_info(orders)").fetchall()}
         if "student_id" not in order_columns:
             conn.execute("ALTER TABLE orders ADD COLUMN student_id INTEGER REFERENCES student_accounts(id)")
+        student_columns = {row["name"] for row in conn.execute("PRAGMA table_info(student_accounts)").fetchall()}
+        if "username" not in student_columns:
+            conn.execute("ALTER TABLE student_accounts ADD COLUMN username TEXT")
+        if "class_name" not in student_columns:
+            conn.execute("ALTER TABLE student_accounts ADD COLUMN class_name TEXT")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS student_accounts_username_lower_idx ON student_accounts (LOWER(username)) WHERE username IS NOT NULL")
 
     if conn.execute("SELECT COUNT(*) FROM products").fetchone()[0] == 0:
         for item in SAMPLE_PRODUCTS:  # loop over the sample menu list
@@ -965,36 +981,47 @@ def normalize_kz_phone(raw_phone):
 @app.route("/student/register", methods=["GET", "POST"])
 def student_register():
     if session.get("student_id"):
-        return redirect(url_for("index"))
+        return redirect(url_for("student_account"))
     if request.method == "POST":
         phone = normalize_kz_phone(request.form.get("phone", ""))
+        username = request.form.get("username", "").strip()
+        class_name = request.form.get("class_name", "").strip()
         password = request.form.get("password", "")
+
         if not phone:
             flash("Enter a valid Kazakhstan phone number, for example +7 777 123 45 67.", "error")
+        elif not re.fullmatch(r"[\\w.-]{3,20}", username, flags=re.UNICODE):
+            flash("Username must be 3–20 characters: letters, numbers, dot, dash or underscore.", "error")
+        elif not re.fullmatch(r"[\\w -]{1,12}", class_name, flags=re.UNICODE):
+            flash("Enter your class, for example 8A or 8Ә.", "error")
         elif len(password) < 10:
             flash("Password must be at least 10 characters.", "error")
         elif get_db().execute("SELECT id FROM student_accounts WHERE phone = ?", (phone,)).fetchone():
             flash("An account with this phone number already exists. Please sign in.", "error")
+        elif get_db().execute("SELECT id FROM student_accounts WHERE LOWER(username) = LOWER(?)", (username,)).fetchone():
+            flash("This username is already taken. Choose another one.", "error")
         else:
             now = get_now().isoformat(timespec="seconds")
             try:
                 get_db().execute(
-                    "INSERT INTO student_accounts (phone, password_hash, created_at, phone_verified_at) "
-                    "VALUES (?, ?, ?, NULL)",
-                    (phone, generate_password_hash(password), now),
+                    "INSERT INTO student_accounts (phone, password_hash, created_at, phone_verified_at, username, class_name) "
+                    "VALUES (?, ?, ?, NULL, ?, ?)",
+                    (phone, generate_password_hash(password), now, username, class_name),
                 )
             except DB_INTEGRITY_ERRORS:
-                flash("An account with this phone number already exists. Please sign in.", "error")
-                return redirect(url_for("student_login"))
+                flash("This phone number or username is already registered. Please sign in or choose another username.", "error")
+                return redirect(url_for("student_register"))
             account = get_db().execute(
-                "SELECT id, phone FROM student_accounts WHERE phone = ?", (phone,)
+                "SELECT id, phone, username, class_name FROM student_accounts WHERE phone = ?", (phone,)
             ).fetchone()
             session.clear()
             session["student_id"] = account["id"]
             session["student_phone"] = account["phone"]
+            session["student_username"] = account["username"]
+            session["student_class"] = account["class_name"]
             session["csrf_token"] = secrets.token_urlsafe(32)
-            flash("Account created. Phone ownership is not verified; notifications appear inside KANTEEN.", "success")
-            return redirect(url_for("index"))
+            flash("Account created. Welcome to KANTEEN!", "success")
+            return redirect(url_for("student_account"))
     return render_template("student_register.html")
 
 
@@ -1012,18 +1039,55 @@ def student_login():
             session.clear()
             session["student_id"] = account["id"]
             session["student_phone"] = account["phone"]
+            session["student_username"] = account["username"]
+            session["student_class"] = account["class_name"]
             session["csrf_token"] = secrets.token_urlsafe(32)
             flash("You are signed in.", "success")
-            return redirect(safe_next_url(request.form.get("next"), url_for("index")))
+            return redirect(safe_next_url(request.form.get("next"), url_for("student_account")))
         flash("Phone number or password is incorrect.", "error")
     return render_template("student_login.html",
                            next_url=safe_next_url(request.args.get("next"), url_for("index")))
+
+
+@app.route("/account")
+def student_account():
+    if not session.get("student_id"):
+        return redirect(url_for("student_login", next=url_for("student_account")))
+    db = get_db()
+    account = db.execute(
+        "SELECT id, phone, username, class_name, created_at FROM student_accounts WHERE id = ?",
+        (session["student_id"],),
+    ).fetchone()
+    if account is None:
+        session.clear()
+        flash("Please sign in again.", "error")
+        return redirect(url_for("student_login"))
+    stats = {
+        "orders": db.execute("SELECT COUNT(*) FROM orders WHERE student_id = ?", (account["id"],)).fetchone()[0],
+        "active": db.execute(
+            "SELECT COUNT(*) FROM orders WHERE student_id = ? AND status NOT IN ('Picked up', 'Cancelled')",
+            (account["id"],),
+        ).fetchone()[0],
+        "unread": db.execute(
+            "SELECT COUNT(*) FROM student_notifications WHERE student_id = ? AND read_at IS NULL",
+            (account["id"],),
+        ).fetchone()[0],
+    }
+    recent_orders = db.execute(
+        "SELECT orders.*, pickup_slots.start_time, pickup_slots.end_time "
+        "FROM orders JOIN pickup_slots ON pickup_slots.id = orders.pickup_slot_id "
+        "WHERE orders.student_id = ? ORDER BY orders.id DESC LIMIT 3",
+        (account["id"],),
+    ).fetchall()
+    return render_template("student_account.html", account=account, stats=stats, recent_orders=recent_orders)
 
 
 @app.route("/student/logout", methods=["POST"])
 def student_logout():
     session.pop("student_id", None)
     session.pop("student_phone", None)
+    session.pop("student_username", None)
+    session.pop("student_class", None)
     session["csrf_token"] = secrets.token_urlsafe(32)
     flash("You have signed out.", "success")
     return redirect(url_for("index"))
