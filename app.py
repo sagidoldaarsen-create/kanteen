@@ -876,6 +876,14 @@ def student_cancel(order_id):
     try:
         db.execute("UPDATE orders SET status = 'Cancelled' WHERE id = ?", (order_id,))
         restore_stock(db, order_id)
+        if order["student_id"]:
+            db.execute(
+                "INSERT INTO student_notifications (student_id, order_id, message, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (order["student_id"], order_id,
+                 f"Order {order['pickup_code']} was cancelled.",
+                 get_now().isoformat(timespec="seconds")),
+            )
         db.execute("COMMIT")
     except DB_ERRORS:
         db.execute("ROLLBACK")
