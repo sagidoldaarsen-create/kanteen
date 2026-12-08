@@ -143,3 +143,92 @@ def test_checkout_displays_signed_in_phone_number(tmp_path):
     assert response.status_code == 200
     assert b"+77771234567" in response.data
     assert b"payment provider" in response.data
+
+def test_database_initialization_is_idempotent(tmp_path):
+    database = configure_test_app(tmp_path)
+    client = kanteen.app.test_client()
+    client.get("/")
+    with kanteen.app.app_context():
+        conn = kanteen.connect_db(database)
+        before_products = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+        before_slots = conn.execute("SELECT COUNT(*) FROM pickup_slots").fetchone()[0]
+        kanteen._initialized_databases.discard(database)
+        kanteen.initialize_database(conn, database)
+        after_products = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+        after_slots = conn.execute("SELECT COUNT(*) FROM pickup_slots").fetchone()[0]
+        conn.close()
+
+    assert before_products == 4
+    assert before_slots == len(kanteen.PICKUP_SLOTS)
+    assert after_products == before_products
+    assert after_slots == before_slots
+
+
+def test_postgres_initialization_uses_advisory_lock_and_releases_it(monkeypatch):
+    statements = []
+
+    class Cursor:
+        rowcount = 0
+
+        def fetchone(self):
+            return None
+
+        def fetchall(self):
+            return []
+
+    class RawConnection:
+        def execute(self, sql, params=()):
+            statements.append((sql, params))
+            return Cursor()
+
+        def close(self):
+            pass
+
+    database = "postgresql://test-db/initialization-lock-test"
+    kanteen._initialized_databases.discard(database)
+    monkeypatch.setattr(kanteen, "init_db", lambda conn: statements.append(("INIT", ())))
+    conn = kanteen.PostgresConnection(RawConnection())
+
+    kanteen.initialize_database(conn, database)
+
+    assert statements[0] == ("SELECT pg_advisory_lock(%s)", (724116203,))
+    assert statements[1] == ("INIT", ())
+    assert statements[2] == ("SELECT pg_advisory_unlock(%s)", (724116203,))
+    assert database in kanteen._initialized_databases
+
+
+def test_postgres_initialization_releases_lock_after_error(monkeypatch):
+    statements = []
+
+    class Cursor:
+        rowcount = 0
+
+        def fetchone(self):
+            return None
+
+        def fetchall(self):
+            return []
+
+    class RawConnection:
+        def execute(self, sql, params=()):
+            statements.append((sql, params))
+            return Cursor()
+
+    database = "postgresql://test-db/initialization-lock-error"
+    kanteen._initialized_databases.discard(database)
+
+    def fail_initialization(conn):
+        raise RuntimeError("schema setup failed")
+
+    monkeypatch.setattr(kanteen, "init_db", fail_initialization)
+    conn = kanteen.PostgresConnection(RawConnection())
+
+    try:
+        kanteen.initialize_database(conn, database)
+    except RuntimeError as error:
+        assert str(error) == "schema setup failed"
+    else:
+        raise AssertionError("Initialization failure should be raised")
+
+    assert statements[-1] == ("SELECT pg_advisory_unlock(%s)", (724116203,))
+    assert database not in kanteen._initialized_databases
