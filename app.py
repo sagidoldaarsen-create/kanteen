@@ -555,7 +555,8 @@ def place_order(db, student_token, student_name, cart, pickup_date, slot_id, stu
     # cannot grab the last sandwich or the last slot place at the same moment.
     db.execute("BEGIN IMMEDIATE")
     try:
-        slot = db.execute("SELECT * FROM pickup_slots WHERE id = ?", (slot_id,)).fetchone()
+        lock_suffix = " FOR UPDATE" if isinstance(db, PostgresConnection) else ""
+        slot = db.execute("SELECT * FROM pickup_slots WHERE id = ?" + lock_suffix, (slot_id,)).fetchone()
         if slot is None:
             raise OrderError("Please choose a valid pickup time.")
         if pickup_date not in [day["date"] for day in pickup_days()]:
@@ -570,7 +571,7 @@ def place_order(db, student_token, student_name, cart, pickup_date, slot_id, stu
         total = 0
         for product_id, quantity in cart.items():
             product = db.execute(
-                "SELECT * FROM products WHERE id = ?", (int(product_id),)
+                "SELECT * FROM products WHERE id = ?" + lock_suffix, (int(product_id),)
             ).fetchone()
             if product is None:
                 raise OrderError("An item in your cart no longer exists.")
@@ -1086,7 +1087,8 @@ def staff_update_status(order_id):
 
     db.execute("BEGIN IMMEDIATE")
     try:
-        order = db.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        lock_suffix = " FOR UPDATE" if isinstance(db, PostgresConnection) else ""
+        order = db.execute("SELECT * FROM orders WHERE id = ?" + lock_suffix, (order_id,)).fetchone()
         if order is None:
             raise OrderError("Order not found.")
         if order["status"] in FINAL_STATUSES:
@@ -1104,19 +1106,15 @@ def staff_update_status(order_id):
         flash("Database error. Please try again.", "error")
         return redirect(back)
 
-    # Send a transactional email when staff updates an account-linked order.
+    # Keep the status change and its student notification in the same transaction.
     if order["student_id"]:
-        student = db.execute(
-            "SELECT id FROM student_accounts WHERE id = ?", (order["student_id"],)
-        ).fetchone()
-        if student:
-            db.execute(
-                "INSERT INTO student_notifications (student_id, order_id, message, created_at) "
-                "VALUES (?, ?, ?, ?)",
-                (student["id"], order_id,
-                 f"Order {order['pickup_code']} status changed: {new_status}.",
-                 get_now().isoformat(timespec="seconds")),
-            )
+        db.execute(
+            "INSERT INTO student_notifications (student_id, order_id, message, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (order["student_id"], order_id,
+             f"Order {order['pickup_code']} status changed: {new_status}.",
+             get_now().isoformat(timespec="seconds")),
+        )
 
     flash(f"Order {order['pickup_code']} → {new_status}.", "success")
     return redirect(back)
