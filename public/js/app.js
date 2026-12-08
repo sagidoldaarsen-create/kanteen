@@ -37,7 +37,7 @@ document.addEventListener('DOMContentLoaded', () => {
 (() => {
   const translations = {
     ru: {
-      "Menu":"Меню","My orders":"Мои заказы","Cart":"Корзина","Staff dashboard":"Панель сотрудника","Staff":"Персонал",
+      "Menu":"Меню","My orders":"Мои заказы","Cart":"Корзина","Guide":"Инструкция","Create account":"Создать аккаунт","Create an account":"Создать аккаунт","New to KANTEEN?":"Впервые в KANTEEN?","Already registered?":"Уже зарегистрированы?","Welcome back":"С возвращением","Phone number":"Номер телефона","Password":"Пароль","Student sign in":"Вход ученика","Create student account":"Создать аккаунт ученика","Staff dashboard":"Панель сотрудника","Staff":"Персонал",
       "Good food. More break.":"Вкусная еда. Больше отдыха.","Canteen staff":"Сотрудники столовой",
       "Your break.":"Твой перерыв.","Your food. Your time.":"Твоя еда. Твоё время.","SCHOOL CANTEEN · DEMO":"ШКОЛЬНАЯ СТОЛОВАЯ · ДЕМО",
       "Choose a meal and a pickup time that fits your school break.":"Выбери еду и время получения, подходящее для твоего перерыва.",
@@ -76,7 +76,7 @@ document.addEventListener('DOMContentLoaded', () => {
       "Dismiss message":"Закрыть сообщение","Search menu":"Поиск по меню","Add":"Добавить","Toasted bread with a delicious filling.":"Поджаренный хлеб с вкусной начинкой.","A warm, cheesy slice of pizza.":"Горячий кусочек пиццы с сыром.","A refreshing cold drink.":"Освежающий холодный напиток.","A sweet, cool treat.":"Сладкое холодное лакомство.","Today,":"Сегодня,","Tomorrow,":"Завтра,","item":"товар","items":"товаров"
     },
     kk: {
-      "Menu":"Мәзір","My orders":"Менің тапсырыстарым","Cart":"Себет","Staff dashboard":"Қызметкер панелі","Staff":"Қызметкерлер",
+      "Menu":"Мәзір","My orders":"Менің тапсырыстарым","Cart":"Себет","Guide":"Нұсқаулық","Create account":"Аккаунт ашу","Create an account":"Аккаунт ашу","New to KANTEEN?":"KANTEEN жүйесін алғаш рет қолданасыз ба?","Already registered?":"Тіркелгенсіз бе?","Welcome back":"Қайта қош келдіңіз","Phone number":"Телефон нөмірі","Password":"Құпиясөз","Student sign in":"Оқушы ретінде кіру","Create student account":"Оқушы аккаунтын жасау","Staff dashboard":"Қызметкер панелі","Staff":"Қызметкерлер",
       "Good food. More break.":"Дәмді ас. Көбірек үзіліс.","Canteen staff":"Асхана қызметкерлері",
       "Your break.":"Сенің үзілісің.","Your food. Your time.":"Сенің асың. Сенің уақытың.","SCHOOL CANTEEN · DEMO":"МЕКТЕП АСХАНАСЫ · ДЕМО",
       "Choose a meal and a pickup time that fits your school break.":"Үзіліс уақытыңа сай тағам мен алу уақытын таңда.",
