@@ -2,9 +2,9 @@
 <section class="page-wrap narrow"><a class="back-link" href="{{ url_for('cart_page') }}">← Back to cart</a>
 <div class="page-heading"><div class="eyebrow muted">ALMOST THERE</div><h1>Checkout<span class="orange-dot">.</span></h1><p>Your basket is ready. Online checkout will open after the school approves the payment setup.</p></div>
 <div class="checkout-form">
-  <div class="field-label">Signed in as</div><p>{{ student_email }}</p>
+  <div class="field-label">Signed in as</div><p>{{ student_phone }}</p>
   <div class="checkout-summary"><div><span>{{ item_count }} items</span><b>₸{{ '{:,}'.format(total) }}</b></div>
-  <p class="flash error">Online payment is not connected yet. KANTEEN will accept orders after the school approves the Kaspi merchant setup.</p>
-  <button class="button primary full" type="button" disabled>Online payment coming after approval</button>
+  <p class="flash error">Online payment is not connected yet. KANTEEN will accept orders after the school approves a payment provider.</p>
+  <button class="button primary full" type="button" disabled>Online payment will be available after approval</button>
   <p class="small-note">No payment will be collected and no order will be sent to the kitchen during this setup stage.</p></div>
 </div></section>{% endblock %}
