@@ -94,3 +94,9 @@ Tests cover phone registration/login, the unpaid-checkout guard and creation of 
 ## Privacy and school approval
 
 Phone numbers and order history are personal information. Collect only what the school approves, restrict access to staff who need it, and do not test with real student data in a public repository. The school should approve the privacy notice, retention period, account verification method, database owner and backup process before a real launch.
+
+
+## Quick user guide
+
+The website includes a bilingual **Guide** page at `/guide` for students and canteen staff. It explains account creation, ordering, pickup codes, order-status notifications, staff order/menu management, persistent database requirements and the current payment limitations.
+
