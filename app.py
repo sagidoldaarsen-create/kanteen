@@ -709,6 +709,12 @@ def template_helpers():
 # 6. Student pages
 # ---------------------------------------------------------------------------
 
+@app.route("/guide")
+def guide():
+    """Show bilingual student and canteen-staff instructions."""
+    return render_template("guide.html")
+
+
 @app.route("/")
 def index():
     db = get_db()
