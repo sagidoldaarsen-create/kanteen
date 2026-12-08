@@ -383,8 +383,8 @@ def initialize_database(conn, path):
     try:
         if path not in _initialized_databases:
             init_db(conn)
-            _initialized_databases.add(path)
         conn.execute("COMMIT")
+        _initialized_databases.add(path)
     except Exception:
         conn.execute("ROLLBACK")
         raise
