@@ -14,7 +14,7 @@
 <body>
 <header class="topbar">
   <a class="brand" href="{{ url_for('index') }}"><span class="brand-mark">K</span>KANTEEN</a>
-  <nav class="nav"><a href="{{ url_for('index') }}">Menu</a><a href="{{ url_for('my_orders') }}">My orders</a><a href="{{ url_for('guide') }}">Guide</a><a class="cart-link" href="{{ url_for('cart_page') }}">Cart <span class="count">{{ cart_count }}</span></a>{% if is_student %}<a href="{{ url_for('student_logout') }}" onclick="event.preventDefault();document.getElementById('student-logout-form').submit()">Account</a>{% else %}<a href="{{ url_for('student_login') }}">Sign in</a>{% endif %}</nav>
+  <nav class="nav"><a href="{{ url_for('index') }}">Menu</a><a href="{{ url_for('my_orders') }}">My orders</a><a href="{{ url_for('guide') }}">Guide</a><a class="cart-link" href="{{ url_for('cart_page') }}">Cart <span class="count">{{ cart_count }}</span></a>{% if is_student %}<a href="{{ url_for('student_logout') }}" onclick="event.preventDefault();document.getElementById('student-logout-form').submit()">Account</a>{% else %}<a href="{{ url_for('student_login') }}">Sign in</a><a href="{{ url_for('student_register') }}">Create account</a>{% endif %}</nav>
   {% if is_student %}<form id="student-logout-form" method="post" action="{{ url_for('student_logout') }}" hidden><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"></form>{% endif %}
   <div class="language-switch" role="group" aria-label="Choose language"><button type="button" data-lang="ru" aria-label="Русский">RU</button><button type="button" data-lang="kk" aria-label="Қазақша">KZ</button></div>
   <a class="staff-link" href="{{ url_for('staff_dashboard') if is_staff else url_for('staff_login') }}">{{ 'Staff dashboard' if is_staff else 'Staff' }}</a>
