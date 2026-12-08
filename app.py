@@ -211,6 +211,9 @@ CREATE TABLE IF NOT EXISTS student_notifications (
 );
 """
 
+_initialized_databases = set()  # connection targets whose schema has been initialized
+
+
 class HybridRow(dict):
     def __getitem__(self, key):
         return list(self.values())[key] if isinstance(key, int) else super().__getitem__(key)
