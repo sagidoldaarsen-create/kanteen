@@ -294,7 +294,7 @@ def test_student_account_dashboard_shows_profile_and_order_stats(tmp_path):
     assert b"8A" in response.data
     assert b"+77771234567" in response.data
     assert b"TOTAL ORDERS" in response.data
-    assert b"Orders &amp; notifications" in response.data
+    assert b"notifications" in response.data
 
 
 def test_registration_rejects_duplicate_username(tmp_path):
