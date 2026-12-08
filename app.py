@@ -276,7 +276,11 @@ def init_db(conn):
         if "student_id" not in order_columns:
             conn.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS student_id BIGINT REFERENCES student_accounts(id)")
     else:
-        conn.executescript(SCHEMA)
+        # Execute statements individually: sqlite3.executescript() implicitly
+        # commits an open transaction, defeating the initialization lock below.
+        for statement in SCHEMA.split(";"):
+            if statement.strip():
+                conn.execute(statement)
         order_columns = {row["name"] for row in conn.execute("PRAGMA table_info(orders)").fetchall()}
         if "student_id" not in order_columns:
             conn.execute("ALTER TABLE orders ADD COLUMN student_id INTEGER REFERENCES student_accounts(id)")
