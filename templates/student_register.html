@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block title %}Create student account · KANTEEN{% endblock %}{% block content %}
+<section class="page-wrap narrow login-wrap"><div class="eyebrow muted">STUDENT ACCOUNT</div><h1>Create account<span class="orange-dot">.</span></h1><p>Use your email address. We will send a verification code before your account is activated.</p>
+<form class="checkout-form" method="post" action="{{ url_for('student_register') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<label class="field-label" for="email">Email address</label><input class="text-input" id="email" name="email" type="email" autocomplete="email" maxlength="254" required>
+<label class="field-label" for="password">Password</label><input class="text-input" id="password" name="password" type="password" autocomplete="new-password" minlength="10" required><p class="small-note">Use at least 10 characters. Keep your password private.</p>
+<button class="button primary full" type="submit">Send verification code</button></form><p>Already registered? <a href="{{ url_for('student_login') }}">Sign in</a></p></section>{% endblock %}
