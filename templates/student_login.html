@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block title %}Student sign in · KANTEEN{% endblock %}{% block content %}
+<section class="page-wrap narrow login-wrap"><div class="eyebrow muted">STUDENT ACCOUNT</div><h1>Welcome back<span class="orange-dot">.</span></h1><p>Sign in to order food, see your order history and receive in-site status notifications.</p>
+<form class="checkout-form" method="post" action="{{ url_for('student_login') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ next_url }}">
+<label class="field-label" for="phone">Phone number</label><input class="text-input" id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 777 123 45 67" required>
+<label class="field-label" for="password">Password</label><input class="text-input" id="password" name="password" type="password" autocomplete="current-password" required>
+<button class="button primary full" type="submit">Sign in</button></form><p>New to KANTEEN? <a href="{{ url_for('student_register') }}">Create an account</a></p></section>{% endblock %}

@@ -15,14 +15,23 @@ Run locally with:  python app.py   then open http://127.0.0.1:5000
 """
 
 import os
+import re
 import secrets
 import sqlite3
+
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:
+    psycopg = None
+    dict_row = None
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
 from flask import (
     Flask,
     abort,
+    jsonify,
     flash,
     g,
     redirect,
@@ -52,12 +61,10 @@ app = Flask(
 
 
 def default_database_path():
-    """Choose where the SQLite file is stored."""
+    """Local SQLite fallback; production should configure DATABASE_URL."""
     if os.environ.get("DATABASE_PATH"):
         return os.environ["DATABASE_PATH"]
     if os.environ.get("VERCEL"):
-        # On Vercel only /tmp can be written. It is TEMPORARY storage:
-        # data can disappear when the server restarts (see README).
         return "/tmp/kanteen.db"
     return os.path.join(BASE_DIR, "kanteen.db")
 
@@ -72,6 +79,7 @@ if not secret_key:
 app.config.update(
     SECRET_KEY=secret_key,
     DATABASE=default_database_path(),
+    DATABASE_URL=os.environ.get("DATABASE_URL", "").strip(),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=bool(os.environ.get("VERCEL")),
@@ -184,24 +192,114 @@ CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS student_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    phone TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    phone_verified_at TEXT,
+    username TEXT,
+    class_name TEXT
+);
+
+CREATE TABLE IF NOT EXISTS student_notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL REFERENCES student_accounts(id),
+    order_id INTEGER REFERENCES orders(id),
+    message TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    read_at TEXT
+);
 """
 
-_initialized_databases = set()  # remembers which database files are ready
+_initialized_databases = set()  # connection targets whose schema has been initialized
+
+
+class HybridRow(dict):
+    def __getitem__(self, key):
+        return list(self.values())[key] if isinstance(key, int) else super().__getitem__(key)
+
+
+class PostgresCursor:
+    def __init__(self, cursor):
+        self.cursor = cursor
+        self.rowcount = cursor.rowcount
+
+    def fetchone(self):
+        row = self.cursor.fetchone()
+        return HybridRow(row) if row is not None else None
+
+    def fetchall(self):
+        return [HybridRow(row) for row in self.cursor.fetchall()]
+
+
+class PostgresConnection:
+    """Compatibility layer for parameterized SQL shared with SQLite."""
+    def __init__(self, connection):
+        self.connection = connection
+
+    def execute(self, sql, params=()):
+        sql = sql.replace("BEGIN IMMEDIATE", "BEGIN").replace("?", "%s")
+        return PostgresCursor(self.connection.execute(sql, params))
+
+    def executescript(self, script):
+        for statement in script.split(";"):
+            if statement.strip():
+                self.execute(statement)
+
+    def close(self):
+        self.connection.close()
 
 
 def connect_db(path):
-    """Open a connection to the SQLite file."""
-    # isolation_level=None means "autocommit": every single statement is saved
-    # at once, and we start transactions ourselves with BEGIN when we need them.
+    if str(path).startswith(("postgres://", "postgresql://")):
+        if psycopg is None:
+            raise RuntimeError("Install psycopg to use DATABASE_URL.")
+        return PostgresConnection(psycopg.connect(path, autocommit=True, row_factory=dict_row))
     conn = sqlite3.connect(path, timeout=10, isolation_level=None)
-    conn.row_factory = sqlite3.Row  # lets us write row["name"] instead of row[1]
+    conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
+DB_ERRORS = (sqlite3.Error,) + ((psycopg.Error,) if psycopg else ())
+DB_INTEGRITY_ERRORS = (sqlite3.IntegrityError,) + ((psycopg.IntegrityError,) if psycopg else ())
+
+
 def init_db(conn):
     """Create the tables and add sample data when the database is empty."""
-    conn.executescript(SCHEMA)
+    if isinstance(conn, PostgresConnection):
+        pg_schema = SCHEMA.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
+        conn.executescript(pg_schema)
+        order_columns = {row["column_name"] for row in conn.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'orders'"
+        ).fetchall()}
+        if "student_id" not in order_columns:
+            conn.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS student_id BIGINT REFERENCES student_accounts(id)")
+        student_columns = {row["column_name"] for row in conn.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'student_accounts'"
+        ).fetchall()}
+        if "username" not in student_columns:
+            conn.execute("ALTER TABLE student_accounts ADD COLUMN IF NOT EXISTS username TEXT")
+        if "class_name" not in student_columns:
+            conn.execute("ALTER TABLE student_accounts ADD COLUMN IF NOT EXISTS class_name TEXT")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS student_accounts_username_lower_idx ON student_accounts (LOWER(username)) WHERE username IS NOT NULL")
+    else:
+        # Execute statements individually: sqlite3.executescript() implicitly
+        # commits an open transaction, defeating the initialization lock below.
+        for statement in SCHEMA.split(";"):
+            if statement.strip():
+                conn.execute(statement)
+        order_columns = {row["name"] for row in conn.execute("PRAGMA table_info(orders)").fetchall()}
+        if "student_id" not in order_columns:
+            conn.execute("ALTER TABLE orders ADD COLUMN student_id INTEGER REFERENCES student_accounts(id)")
+        student_columns = {row["name"] for row in conn.execute("PRAGMA table_info(student_accounts)").fetchall()}
+        if "username" not in student_columns:
+            conn.execute("ALTER TABLE student_accounts ADD COLUMN username TEXT")
+        if "class_name" not in student_columns:
+            conn.execute("ALTER TABLE student_accounts ADD COLUMN class_name TEXT")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS student_accounts_username_lower_idx ON student_accounts (LOWER(username)) WHERE username IS NOT NULL")
 
     if conn.execute("SELECT COUNT(*) FROM products").fetchone()[0] == 0:
         for item in SAMPLE_PRODUCTS:  # loop over the sample menu list
@@ -281,14 +379,43 @@ def create_staff_user(conn, username, password):
     )
 
 
+def initialize_database(conn, path):
+    """Initialize each database once, safely across concurrent server instances."""
+    if path in _initialized_databases:
+        return
+
+    if isinstance(conn, PostgresConnection):
+        # The process-local set avoids repeated checks, while this session lock
+        # serializes cold starts across separate Vercel/server worker instances.
+        lock_id = 724116203
+        conn.execute("SELECT pg_advisory_lock(?)", (lock_id,))
+        try:
+            # Another worker may have initialized the schema while we waited.
+            if path not in _initialized_databases:
+                init_db(conn)
+                _initialized_databases.add(path)
+        finally:
+            conn.execute("SELECT pg_advisory_unlock(?)", (lock_id,))
+        return
+
+    # Keep SQLite schema creation and seed data atomic as well.
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if path not in _initialized_databases:
+            init_db(conn)
+        conn.execute("COMMIT")
+        _initialized_databases.add(path)
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
 def get_db():
     """Return the database connection for the current request."""
     if "db" not in g:
-        path = app.config["DATABASE"]
+        path = app.config.get("DATABASE_URL") or app.config["DATABASE"]
         g.db = connect_db(path)
-        if path not in _initialized_databases:
-            init_db(g.db)
-            _initialized_databases.add(path)
+        initialize_database(g.db, path)
     return g.db
 
 
@@ -464,7 +591,7 @@ def restore_stock(db, order_id):
         )
 
 
-def place_order(db, student_token, student_name, cart, pickup_date, slot_id):
+def place_order(db, student_token, student_name, cart, pickup_date, slot_id, student_id=None):
     """Save an order and reduce stock in ONE database transaction.
 
     Either everything is saved, or (if anything goes wrong) nothing is.
@@ -477,7 +604,8 @@ def place_order(db, student_token, student_name, cart, pickup_date, slot_id):
     # cannot grab the last sandwich or the last slot place at the same moment.
     db.execute("BEGIN IMMEDIATE")
     try:
-        slot = db.execute("SELECT * FROM pickup_slots WHERE id = ?", (slot_id,)).fetchone()
+        lock_suffix = " FOR UPDATE" if isinstance(db, PostgresConnection) else ""
+        slot = db.execute("SELECT * FROM pickup_slots WHERE id = ?" + lock_suffix, (slot_id,)).fetchone()
         if slot is None:
             raise OrderError("Please choose a valid pickup time.")
         if pickup_date not in [day["date"] for day in pickup_days()]:
@@ -492,7 +620,7 @@ def place_order(db, student_token, student_name, cart, pickup_date, slot_id):
         total = 0
         for product_id, quantity in cart.items():
             product = db.execute(
-                "SELECT * FROM products WHERE id = ?", (int(product_id),)
+                "SELECT * FROM products WHERE id = ?" + lock_suffix, (int(product_id),)
             ).fetchone()
             if product is None:
                 raise OrderError("An item in your cart no longer exists.")
@@ -507,12 +635,12 @@ def place_order(db, student_token, student_name, cart, pickup_date, slot_id):
 
         code = make_pickup_code(db)
         cursor = db.execute(
-            "INSERT INTO orders (student_token, student_name, pickup_slot_id, pickup_date, "
-            "pickup_code, status, total, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (student_token, student_name, slot_id, pickup_date, code, "Order placed",
+            "INSERT INTO orders (student_token, student_id, student_name, pickup_slot_id, pickup_date, "
+            "pickup_code, status, total, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            (student_token, student_id, student_name, slot_id, pickup_date, code, "Order placed",
              total, get_now().isoformat(timespec="seconds")),
         )
-        order_id = cursor.lastrowid
+        order_id = cursor.fetchone()["id"]
 
         for product, quantity in checked_lines:
             db.execute(
@@ -585,6 +713,8 @@ def template_helpers():
         "csrf_token": get_csrf_token,
         "cart_count": sum(cart.values()),
         "is_staff": bool(session.get("staff_id")),
+        "is_student": bool(session.get("student_id")),
+        "student_phone": session.get("student_phone", ""),
         "categories": CATEGORIES,
         "statuses": STATUSES,
         "final_statuses": FINAL_STATUSES,
@@ -594,6 +724,12 @@ def template_helpers():
 # ---------------------------------------------------------------------------
 # 6. Student pages
 # ---------------------------------------------------------------------------
+
+@app.route("/guide")
+def guide():
+    """Show bilingual student and canteen-staff instructions."""
+    return render_template("guide.html")
+
 
 @app.route("/")
 def index():
@@ -703,33 +839,19 @@ def cart_remove():
     return redirect(url_for("cart_page"))
 
 
-@app.route("/checkout", methods=["GET", "POST"])
+@app.route("/checkout", methods=["GET"])
 def checkout():
     db = get_db()
+    if not session.get("student_id"):
+        flash("Create a student account or sign in before checkout.", "error")
+        return redirect(url_for("student_login", next=url_for("checkout")))
     cart = get_cart()
     if not cart:
         flash("Your cart is empty. Add something from the menu first.", "error")
         return redirect(url_for("index"))
 
-    if request.method == "POST":
-        name = request.form.get("student_name", "").strip()[:MAX_NAME_LENGTH]
-        pickup = request.form.get("pickup", "")
-        pickup_date, _, slot_text = pickup.partition("|")
-        slot_id = parse_int(slot_text)
-
-        if slot_id is None:
-            flash("Please choose a pickup time.", "error")
-        else:
-            try:
-                order_id = place_order(db, get_student_token(), name, cart, pickup_date, slot_id)
-            except OrderError as error:
-                flash(str(error), "error")
-            except sqlite3.Error:
-                flash("Something went wrong saving your order. Please try again.", "error")
-            else:
-                save_cart({})  # empty the cart after a successful order
-                return redirect(url_for("confirmation", order_id=order_id))
-
+    # There is intentionally no POST order action until a real payment
+    # provider and its server-side payment confirmation have been integrated.
     lines, total, item_count = build_cart_lines(db, cart)
     has_problem = any(line["problem"] for line in lines)
     return render_template("checkout.html", lines=lines, total=total, item_count=item_count,
@@ -737,14 +859,23 @@ def checkout():
                            max_name=MAX_NAME_LENGTH)
 
 
-def get_own_order(db, order_id):
-    """Load an order only if it belongs to this browser's student token."""
-    order = db.execute(
-        "SELECT orders.*, pickup_slots.start_time, pickup_slots.end_time, pickup_slots.label "
-        "FROM orders JOIN pickup_slots ON pickup_slots.id = orders.pickup_slot_id "
-        "WHERE orders.id = ? AND orders.student_token = ?",
-        (order_id, session.get("student_token", "")),
-    ).fetchone()
+def get_own_order(db, order_id, for_update=False):
+    """Load an order only if it belongs to the signed-in account or legacy browser token."""
+    lock_suffix = " FOR UPDATE" if for_update and isinstance(db, PostgresConnection) else ""
+    if session.get("student_id"):
+        order = db.execute(
+            "SELECT orders.*, pickup_slots.start_time, pickup_slots.end_time, pickup_slots.label "
+            "FROM orders JOIN pickup_slots ON pickup_slots.id = orders.pickup_slot_id "
+            "WHERE orders.id = ? AND orders.student_id = ?" + lock_suffix,
+            (order_id, session["student_id"]),
+        ).fetchone()
+    else:
+        order = db.execute(
+            "SELECT orders.*, pickup_slots.start_time, pickup_slots.end_time, pickup_slots.label "
+            "FROM orders JOIN pickup_slots ON pickup_slots.id = orders.pickup_slot_id "
+            "WHERE orders.id = ? AND orders.student_token = ? AND orders.student_id IS NULL" + lock_suffix,
+            (order_id, session.get("student_token", "")),
+        ).fetchone()
     if order is None:
         abort(404)
     return order
@@ -761,36 +892,231 @@ def confirmation(order_id):
 @app.route("/orders")
 def my_orders():
     db = get_db()
-    token = session.get("student_token")
     orders = []
-    if token:
+    if session.get("student_id"):
         orders = db.execute(
             "SELECT orders.*, pickup_slots.start_time, pickup_slots.end_time "
             "FROM orders JOIN pickup_slots ON pickup_slots.id = orders.pickup_slot_id "
-            "WHERE orders.student_token = ? ORDER BY orders.id DESC",
-            (token,),
+            "WHERE orders.student_id = ? ORDER BY orders.id DESC",
+            (session["student_id"],),
         ).fetchall()
-    return render_template("orders.html", orders=orders, items=load_order_items(db, orders))
+    else:
+        token = session.get("student_token")
+        if token:
+            orders = db.execute(
+                "SELECT orders.*, pickup_slots.start_time, pickup_slots.end_time "
+                "FROM orders JOIN pickup_slots ON pickup_slots.id = orders.pickup_slot_id "
+                "WHERE orders.student_token = ? AND orders.student_id IS NULL ORDER BY orders.id DESC",
+                (token,),
+            ).fetchall()
+    notifications = []
+    if session.get("student_id"):
+        notifications = db.execute(
+            "SELECT id, message, created_at, read_at FROM student_notifications "
+            "WHERE student_id = ? ORDER BY id DESC LIMIT 20",
+            (session["student_id"],),
+        ).fetchall()
+    return render_template("orders.html", orders=orders, items=load_order_items(db, orders),
+                           notifications=notifications)
 
 
 @app.route("/orders/<int:order_id>/cancel", methods=["POST"])
 def student_cancel(order_id):
     """Students may cancel only while the kitchen has not started."""
     db = get_db()
-    order = get_own_order(db, order_id)
-    if order["status"] != "Order placed":
-        flash("This order can no longer be cancelled. Please talk to canteen staff.", "error")
-        return redirect(url_for("my_orders"))
     db.execute("BEGIN IMMEDIATE")
     try:
-        db.execute("UPDATE orders SET status = 'Cancelled' WHERE id = ?", (order_id,))
+        # Read and validate the order under the same lock as the status update.
+        order = get_own_order(db, order_id, for_update=True)
+        if order["status"] != "Order placed":
+            db.execute("ROLLBACK")
+            flash("This order can no longer be cancelled. Please talk to canteen staff.", "error")
+            return redirect(url_for("my_orders"))
+
+        result = db.execute(
+            "UPDATE orders SET status = 'Cancelled' WHERE id = ? AND status = 'Order placed'",
+            (order_id,),
+        )
+        if result.rowcount != 1:
+            raise OrderError("This order has already changed. Refresh your orders and try again.")
+
         restore_stock(db, order_id)
+        if order["student_id"]:
+            db.execute(
+                "INSERT INTO student_notifications (student_id, order_id, message, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (order["student_id"], order_id,
+                 f"Order {order['pickup_code']} was cancelled.",
+                 get_now().isoformat(timespec="seconds")),
+            )
         db.execute("COMMIT")
-    except sqlite3.Error:
+    except OrderError as error:
+        db.execute("ROLLBACK")
+        flash(str(error), "error")
+        return redirect(url_for("my_orders"))
+    except DB_ERRORS:
         db.execute("ROLLBACK")
         flash("Could not cancel the order. Please try again.", "error")
         return redirect(url_for("my_orders"))
     flash(f"Order {order['pickup_code']} was cancelled.", "success")
+    return redirect(url_for("my_orders"))
+
+
+
+# ---------------------------------------------------------------------------
+# 6a. Student phone accounts (free in-app notifications)
+# ---------------------------------------------------------------------------
+
+def normalize_kz_phone(raw_phone):
+    digits = re.sub(r"\D", "", raw_phone or "")
+    if len(digits) == 10:
+        digits = "7" + digits
+    elif len(digits) == 11 and digits.startswith("8"):
+        digits = "7" + digits[1:]
+    if len(digits) != 11 or not digits.startswith("7"):
+        return None
+    return "+" + digits
+
+
+@app.route("/student/register", methods=["GET", "POST"])
+def student_register():
+    if session.get("student_id"):
+        return redirect(url_for("student_account"))
+    if request.method == "POST":
+        phone = normalize_kz_phone(request.form.get("phone", ""))
+        username = request.form.get("username", "").strip()
+        class_name = request.form.get("class_name", "").strip()
+        password = request.form.get("password", "")
+
+        if not phone:
+            flash("Enter a valid Kazakhstan phone number, for example +7 777 123 45 67.", "error")
+        elif not re.fullmatch(r"[\w.-]{3,20}", username, flags=re.UNICODE):
+            flash("Username must be 3–20 characters: letters, numbers, dot, dash or underscore.", "error")
+        elif not re.fullmatch(r"[\w -]{1,12}", class_name, flags=re.UNICODE):
+            flash("Enter your class, for example 8A or 8Ә.", "error")
+        elif len(password) < 10:
+            flash("Password must be at least 10 characters.", "error")
+        elif get_db().execute("SELECT id FROM student_accounts WHERE phone = ?", (phone,)).fetchone():
+            flash("An account with this phone number already exists. Please sign in.", "error")
+        elif get_db().execute("SELECT id FROM student_accounts WHERE LOWER(username) = LOWER(?)", (username,)).fetchone():
+            flash("This username is already taken. Choose another one.", "error")
+        else:
+            now = get_now().isoformat(timespec="seconds")
+            try:
+                get_db().execute(
+                    "INSERT INTO student_accounts (phone, password_hash, created_at, phone_verified_at, username, class_name) "
+                    "VALUES (?, ?, ?, NULL, ?, ?)",
+                    (phone, generate_password_hash(password), now, username, class_name),
+                )
+            except DB_INTEGRITY_ERRORS:
+                flash("This phone number or username is already registered. Please sign in or choose another username.", "error")
+                return redirect(url_for("student_register"))
+            account = get_db().execute(
+                "SELECT id, phone, username, class_name FROM student_accounts WHERE phone = ?", (phone,)
+            ).fetchone()
+            session.clear()
+            session["student_id"] = account["id"]
+            session["student_phone"] = account["phone"]
+            session["student_username"] = account["username"]
+            session["student_class"] = account["class_name"]
+            session["csrf_token"] = secrets.token_urlsafe(32)
+            flash("Account created. Welcome to KANTEEN!", "success")
+            return redirect(url_for("student_account"))
+    return render_template("student_register.html")
+
+
+@app.route("/student/login", methods=["GET", "POST"])
+def student_login():
+    if session.get("student_id"):
+        return redirect(url_for("student_account"))
+    if request.method == "POST":
+        phone = normalize_kz_phone(request.form.get("phone", ""))
+        password = request.form.get("password", "")
+        account = get_db().execute(
+            "SELECT * FROM student_accounts WHERE phone = ?", (phone or "",)
+        ).fetchone()
+        if account and check_password_hash(account["password_hash"], password):
+            session.clear()
+            session["student_id"] = account["id"]
+            session["student_phone"] = account["phone"]
+            session["student_username"] = account["username"]
+            session["student_class"] = account["class_name"]
+            session["csrf_token"] = secrets.token_urlsafe(32)
+            flash("You are signed in.", "success")
+            return redirect(safe_next_url(request.form.get("next"), url_for("student_account")))
+        flash("Phone number or password is incorrect.", "error")
+    return render_template("student_login.html",
+                           next_url=safe_next_url(request.args.get("next"), url_for("index")))
+
+
+@app.route("/account")
+def student_account():
+    if not session.get("student_id"):
+        return redirect(url_for("student_login", next=url_for("student_account")))
+    db = get_db()
+    account = db.execute(
+        "SELECT id, phone, username, class_name, created_at FROM student_accounts WHERE id = ?",
+        (session["student_id"],),
+    ).fetchone()
+    if account is None:
+        session.clear()
+        flash("Please sign in again.", "error")
+        return redirect(url_for("student_login"))
+    stats = {
+        "orders": db.execute("SELECT COUNT(*) FROM orders WHERE student_id = ?", (account["id"],)).fetchone()[0],
+        "active": db.execute(
+            "SELECT COUNT(*) FROM orders WHERE student_id = ? AND status NOT IN ('Picked up', 'Cancelled')",
+            (account["id"],),
+        ).fetchone()[0],
+        "unread": db.execute(
+            "SELECT COUNT(*) FROM student_notifications WHERE student_id = ? AND read_at IS NULL",
+            (account["id"],),
+        ).fetchone()[0],
+    }
+    recent_orders = db.execute(
+        "SELECT orders.*, pickup_slots.start_time, pickup_slots.end_time "
+        "FROM orders JOIN pickup_slots ON pickup_slots.id = orders.pickup_slot_id "
+        "WHERE orders.student_id = ? ORDER BY orders.id DESC LIMIT 3",
+        (account["id"],),
+    ).fetchall()
+    return render_template("student_account.html", account=account, stats=stats, recent_orders=recent_orders)
+
+
+@app.route("/student/logout", methods=["POST"])
+def student_logout():
+    session.pop("student_id", None)
+    session.pop("student_phone", None)
+    session.pop("student_username", None)
+    session.pop("student_class", None)
+    session["csrf_token"] = secrets.token_urlsafe(32)
+    flash("You have signed out.", "success")
+    return redirect(url_for("index"))
+
+
+@app.route("/notifications/unread")
+def unread_notifications():
+    if not session.get("student_id"):
+        return jsonify(notifications=[])
+    rows = get_db().execute(
+        "SELECT id, message, created_at FROM student_notifications "
+        "WHERE student_id = ? AND read_at IS NULL ORDER BY id DESC LIMIT 20",
+        (session["student_id"],),
+    ).fetchall()
+    return jsonify(notifications=[
+        {"id": row["id"], "message": row["message"], "created_at": row["created_at"]}
+        for row in rows
+    ])
+
+
+@app.route("/notifications/read", methods=["POST"])
+def mark_notifications_read():
+    if session.get("student_id"):
+        get_db().execute(
+            "UPDATE student_notifications SET read_at = ? "
+            "WHERE student_id = ? AND read_at IS NULL",
+            (get_now().isoformat(timespec="seconds"), session["student_id"]),
+        )
+        flash("Notifications marked as read.", "success")
     return redirect(url_for("my_orders"))
 
 
@@ -886,20 +1212,30 @@ def staff_update_status(order_id):
 
     db.execute("BEGIN IMMEDIATE")
     try:
-        order = db.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        lock_suffix = " FOR UPDATE" if isinstance(db, PostgresConnection) else ""
+        order = db.execute("SELECT * FROM orders WHERE id = ?" + lock_suffix, (order_id,)).fetchone()
         if order is None:
             raise OrderError("Order not found.")
         if order["status"] in FINAL_STATUSES:
             raise OrderError(f"Order {order['pickup_code']} is already {order['status'].lower()}.")
-        db.execute("UPDATE orders SET status = ? WHERE id = ?", (new_status, order_id))
-        if new_status == "Cancelled":
-            restore_stock(db, order_id)  # cancelled food goes back on the menu
+        if new_status != order["status"]:
+            db.execute("UPDATE orders SET status = ? WHERE id = ?", (new_status, order_id))
+            if new_status == "Cancelled":
+                restore_stock(db, order_id)  # cancelled food goes back on the menu
+            if order["student_id"]:
+                db.execute(
+                    "INSERT INTO student_notifications (student_id, order_id, message, created_at) "
+                    "VALUES (?, ?, ?, ?)",
+                    (order["student_id"], order_id,
+                     f"Order {order['pickup_code']} status changed: {new_status}.",
+                     get_now().isoformat(timespec="seconds")),
+                )
         db.execute("COMMIT")
     except OrderError as error:
         db.execute("ROLLBACK")
         flash(str(error), "error")
         return redirect(back)
-    except sqlite3.Error:
+    except DB_ERRORS:
         db.execute("ROLLBACK")
         flash("Database error. Please try again.", "error")
         return redirect(back)
