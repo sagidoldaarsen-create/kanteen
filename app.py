@@ -990,9 +990,9 @@ def student_register():
 
         if not phone:
             flash("Enter a valid Kazakhstan phone number, for example +7 777 123 45 67.", "error")
-        elif not re.fullmatch(r"[\\w.-]{3,20}", username, flags=re.UNICODE):
+        elif not re.fullmatch(r"[\w.-]{3,20}", username, flags=re.UNICODE):
             flash("Username must be 3–20 characters: letters, numbers, dot, dash or underscore.", "error")
-        elif not re.fullmatch(r"[\\w -]{1,12}", class_name, flags=re.UNICODE):
+        elif not re.fullmatch(r"[\w -]{1,12}", class_name, flags=re.UNICODE):
             flash("Enter your class, for example 8A or 8Ә.", "error")
         elif len(password) < 10:
             flash("Password must be at least 10 characters.", "error")
@@ -1028,7 +1028,7 @@ def student_register():
 @app.route("/student/login", methods=["GET", "POST"])
 def student_login():
     if session.get("student_id"):
-        return redirect(url_for("index"))
+        return redirect(url_for("student_account"))
     if request.method == "POST":
         phone = normalize_kz_phone(request.form.get("phone", ""))
         password = request.form.get("password", "")
