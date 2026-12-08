@@ -1,6 +1,7 @@
 import re
 import sys
 from pathlib import Path
+from datetime import datetime, timezone
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app as kanteen
@@ -18,80 +19,115 @@ def configure_test_app(tmp_path):
         TESTING=True,
         SECRET_KEY="test-secret-key",
         DATABASE=database,
+        DATABASE_URL="",
         SESSION_COOKIE_SECURE=False,
     )
     kanteen._initialized_databases.discard(database)
     return database
 
 
-def test_student_registration_requires_email_verification(monkeypatch, tmp_path):
-    database = configure_test_app(tmp_path)
-    sent = []
-    monkeypatch.setattr(
-        kanteen,
-        "send_email",
-        lambda to_address, subject, body: sent.append((to_address, subject, body)),
-    )
-    client = kanteen.app.test_client()
-
+def register_student(client, phone="8 777 123 45 67"):
     page = client.get("/student/register")
-    token = csrf_from(page)
     response = client.post(
         "/student/register",
-        data={"csrf_token": token, "email": "student@example.com", "password": "safe-password-123"},
+        data={
+            "csrf_token": csrf_from(page),
+            "phone": phone,
+            "password": "safe-password-123",
+        },
         follow_redirects=True,
     )
     assert response.status_code == 200
-    assert sent and sent[0][0] == "student@example.com"
-    code = re.search(r"code is (\d{6})", sent[0][2]).group(1)
+    return response
 
-    verify_token = csrf_from(response)
-    verified = client.post(
-        "/student/verify",
-        data={"csrf_token": verify_token, "code": code},
-        follow_redirects=True,
-    )
-    assert verified.status_code == 200
-    assert b"Welcome to KANTEEN" in verified.data
+
+def test_phone_registration_creates_account_without_paid_sms(tmp_path):
+    database = configure_test_app(tmp_path)
+    client = kanteen.app.test_client()
+    response = register_student(client)
+
+    assert b"Account created" in response.data
+    with client.session_transaction() as session:
+        assert session["student_phone"] == "+77771234567"
+        student_id = session["student_id"]
 
     with kanteen.app.app_context():
         conn = kanteen.connect_db(database)
         account = conn.execute(
-            "SELECT email, password_hash, email_verified_at FROM student_accounts"
+            "SELECT phone, password_hash, phone_verified_at FROM student_accounts WHERE id = ?",
+            (student_id,),
         ).fetchone()
-        assert account["email"] == "student@example.com"
+        assert account["phone"] == "+77771234567"
         assert account["password_hash"] != "safe-password-123"
-        assert account["email_verified_at"]
+        assert account["phone_verified_at"] is None
         conn.close()
 
 
-def test_checkout_does_not_create_unpaid_order(monkeypatch, tmp_path):
+def test_phone_login_accepts_normalized_number(tmp_path):
     database = configure_test_app(tmp_path)
-    monkeypatch.setattr(
-        kanteen,
-        "send_email",
-        lambda to_address, subject, body: None,
-    )
     client = kanteen.app.test_client()
-    page = client.get("/student/register")
-    token = csrf_from(page)
-    client.post(
-        "/student/register",
-        data={"csrf_token": token, "email": "buyer@example.com", "password": "safe-password-123"},
+    register_student(client, "+7 (777) 123-45-67")
+
+    logout_token = csrf_from(client.get("/"))
+    client.post("/student/logout", data={"csrf_token": logout_token})
+    page = client.get("/student/login")
+    response = client.post(
+        "/student/login",
+        data={
+            "csrf_token": csrf_from(page),
+            "phone": "87771234567",
+            "password": "safe-password-123",
+        },
+        follow_redirects=True,
     )
-    verify_page = client.get("/student/verify")
-    verify_token = csrf_from(verify_page)
-    # The code is intentionally captured by a replacement sender in this test.
-    # Registration's actual mail is mocked below in the dedicated verification test;
-    # this test focuses on the checkout guard using an explicitly created session.
+    assert response.status_code == 200
     with client.session_transaction() as session:
-        session["student_id"] = 1
-        session["student_email"] = "buyer@example.com"
-        session["csrf_token"] = "test-csrf"
+        assert session["student_phone"] == "+77771234567"
+
+
+def test_checkout_does_not_create_unpaid_order(tmp_path):
+    database = configure_test_app(tmp_path)
+    client = kanteen.app.test_client()
+    register_student(client)
+    with client.session_transaction() as session:
         session["cart"] = {"1": 1}
-    response = client.post("/checkout", data={"csrf_token": "test-csrf"})
-    assert response.status_code == 405  # checkout is read-only until payment confirmation exists
+        token = session["csrf_token"]
+
+    response = client.post("/checkout", data={"csrf_token": token})
+    assert response.status_code == 405
     with kanteen.app.app_context():
         conn = kanteen.connect_db(database)
         assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
         conn.close()
+
+
+def test_staff_status_change_creates_student_notification(tmp_path):
+    database = configure_test_app(tmp_path)
+    client = kanteen.app.test_client()
+    register_student(client)
+    with client.session_transaction() as session:
+        student_id = session["student_id"]
+        session["staff_id"] = 1
+        session["csrf_token"] = "test-csrf"
+
+    with kanteen.app.app_context():
+        conn = kanteen.connect_db(database)
+        conn.execute(
+            "INSERT INTO orders (student_token, student_id, student_name, pickup_slot_id, "
+            "pickup_date, pickup_code, status, total, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("test-token", student_id, "Student", 1, "2026-12-09", "ABCD",
+             "Order placed", 700, datetime.now(timezone.utc).isoformat()),
+        )
+        conn.close()
+
+    response = client.post(
+        "/staff/orders/1/status",
+        data={"csrf_token": "test-csrf", "status": "Preparing"},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    notices = client.get("/notifications/unread").get_json()["notifications"]
+    assert len(notices) == 1
+    assert "ABCD" in notices[0]["message"]
+    assert "Preparing" in notices[0]["message"]
